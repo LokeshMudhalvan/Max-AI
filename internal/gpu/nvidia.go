@@ -21,8 +21,8 @@ func NewNvidiaGPUController() (NvidiaGPUController, error) {
 	return nc, nil
 }
 
-func (nc NvidiaGPUController) GetInstances() ([]*NvidiaGPUInstance, error) {
-	var instances []*NvidiaGPUInstance
+func (nc NvidiaGPUController) GetInstances() ([]Instance, error) {
+	var instances []Instance
 	count, ret := nc.nvml.DeviceGetCount()
 	if ret != nvml.SUCCESS {
 		return nil, ret

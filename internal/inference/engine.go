@@ -1,11 +1,45 @@
 package inference
 
+import (
+	"os"
+
+	"github.com/lokeshMudhalvan/Max-AI/internal/workload"
+)
+
+var engines = map[string]EngineCreator{
+	"llamaCpp": LlamaCppEngineCreator{},
+}
+
 // Runs the inference jobs through various inference engines
 type InferenceEngine interface {
 	// Method to start inference
-	Start()
+	Start(*workload.InferenceJob) error
 	// Method to stop inference
 	Stop()
 	// Method to view the status/progress of inference
 	Status()
+}
+
+type EngineCreator interface {
+	// Method to instantiate the required inference engine
+	CreateEngine() InferenceEngine
+}
+
+type ModelServer struct {
+	process *os.Process
+	host    string
+	port    string
+}
+
+func NewModelServer(process *os.Process, host string, port string) ModelServer {
+	return ModelServer{
+		process: process,
+		host:    host,
+		port:    port,
+	}
+}
+
+func GetInferenceEngine(engine string) InferenceEngine {
+	factory := engines[engine]
+	return factory.CreateEngine()
 }
