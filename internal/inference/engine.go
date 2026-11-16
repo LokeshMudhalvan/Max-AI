@@ -3,6 +3,7 @@ package inference
 import (
 	"os"
 
+	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
 	"github.com/lokeshMudhalvan/Max-AI/internal/workload"
 )
 
@@ -13,7 +14,7 @@ var engines = map[string]EngineCreator{
 // Runs the inference jobs through various inference engines
 type InferenceEngine interface {
 	// Method to start inference
-	Start(*workload.InferenceJob) error
+	Start(*workload.InferenceJob, requests.EngineOpts) error
 	// Method to stop inference
 	Stop()
 	// Method to view the status/progress of inference
@@ -28,10 +29,10 @@ type EngineCreator interface {
 type ModelServer struct {
 	process *os.Process
 	host    string
-	port    string
+	port    int
 }
 
-func NewModelServer(process *os.Process, host string, port string) ModelServer {
+func NewModelServer(process *os.Process, host string, port int) ModelServer {
 	return ModelServer{
 		process: process,
 		host:    host,

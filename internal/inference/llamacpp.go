@@ -4,9 +4,11 @@ import (
 	"errors"
 	"log/slog"
 	"os/exec"
+	"strconv"
 	"sync"
 
 	"github.com/lokeshMudhalvan/Max-AI/internal/helpers"
+	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
 	"github.com/lokeshMudhalvan/Max-AI/internal/workload"
 )
 
@@ -14,21 +16,24 @@ var (
 	llamaCppEngine            *LlamaCppEngine
 	llamaCppOnce              sync.Once
 	ErrModelGGUFFileNotExists = errors.New("model gguf file does not exist")
+	ErrInvalidLlamaCppOptions = errors.New("invalid llama cpp options")
+	ErrModelPathRequired      = errors.New("model path is a required option")
+	ErrPortRequired           = errors.New("port to serve the model is a required option")
 )
 
 type LlamaCppEngineCreator struct{}
 
 func (lc LlamaCppEngineCreator) CreateEngine() InferenceEngine {
-	return newLlamaCppEngine()
+	return getLlamaCppEngine()
 }
 
 type LlamaCppEngine struct {
 	// Map of gguf file name and ModelServer
-	// In the future it might be changed tofthe map of file content hash and ModelServer, to have a true unique identity for each model
-	models map[string]ModelServer
+	// In the future it might be changed to the map of file content hash and ModelServer, to have a true unique identity for each model
+	servers map[string]ModelServer
 }
 
-func GetLlamaCppEngine() *LlamaCppEngine {
+func getLlamaCppEngine() *LlamaCppEngine {
 	llamaCppOnce.Do(func() {
 		llamaCppEngine = newLlamaCppEngine()
 	})
@@ -37,20 +42,19 @@ func GetLlamaCppEngine() *LlamaCppEngine {
 
 func newLlamaCppEngine() *LlamaCppEngine {
 	return &LlamaCppEngine{
-		models: make(map[string]ModelServer),
+		servers: make(map[string]ModelServer),
 	}
 }
 
-// TODO: Modify to pass various opts to the loadModel method when starting llama-server
-func (l *LlamaCppEngine) Start(job *workload.InferenceJob) error {
-	if err := l.serveModel(job.GetRequest().Model); err != nil {
+func (l *LlamaCppEngine) Start(job *workload.InferenceJob, opts requests.EngineOpts) error {
+	if err := l.serveModel(job.GetRequest().EngineOpts); err != nil {
 		return err
 	}
 	return nil
 }
 
 func (l *LlamaCppEngine) Stop() {
-	for file, server := range l.models {
+	for file, server := range l.servers {
 		if err := server.process.Kill(); err != nil {
 			slog.Error("failed to kill model started by llama-server", "GGUF file", file, "error", err)
 		}
@@ -59,36 +63,88 @@ func (l *LlamaCppEngine) Stop() {
 
 func (l *LlamaCppEngine) Status() {}
 
-func (l *LlamaCppEngine) serveModel(modelPath string) error {
-	exists, err := l.verifyModelGGUFPath(modelPath)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return ErrModelGGUFFileNotExists
+func (l *LlamaCppEngine) serveModel(opts requests.EngineOpts) error {
+	options, ok := opts.(LlamaCppOpts)
+	if !ok {
+		return ErrInvalidLlamaCppOptions
 	}
 
-	file := helpers.GetFileName(modelPath)
-	_, ok := l.models[file]
+	if err := options.Validate(); err != nil {
+		slog.Error("Invalid llama cpp option was passed", "error", err)
+		return ErrInvalidLlamaCppOptions
+	}
+
+	file := helpers.GetFileName(options.Modelpath)
+	_, ok = l.servers[file]
 	if ok {
 		return nil
 	}
 
+	args := options.GenerateArgs()
+
 	cmd := exec.Command(
 		"llama-server",
-		"-m",
-		modelPath,
+		args...,
 	)
 
 	if err := cmd.Run(); err != nil {
 		return err
 	}
-	NewModelServer(cmd.Process)
-	l.models[file] = cmd.Process
+	server := NewModelServer(cmd.Process, options.Host, options.Port)
+	l.servers[file] = server
 
 	return nil
 }
 
-func (l *LlamaCppEngine) verifyModelGGUFPath(modelPath string) (bool, error) {
+type LlamaCppOpts struct {
+	Modelpath   string
+	Host        string
+	Port        int
+	GPULayers   int
+	ContextSize int
+}
+
+func (lo LlamaCppOpts) Validate() error {
+	if lo.Modelpath == "" {
+		return ErrModelPathRequired
+	}
+
+	exists, err := lo.verifyModelGGUFPath(lo.Modelpath)
+	if err != nil {
+		return err
+	}
+
+	if !exists {
+		return ErrModelGGUFFileNotExists
+	}
+
+	if lo.Port == 0 {
+		return ErrPortRequired
+	}
+	return nil
+}
+
+func (lo LlamaCppOpts) GenerateArgs() []string {
+	var args []string
+
+	if lo.Host != "" {
+		args = append(args, "--host", lo.Host)
+	}
+
+	if lo.Port > 0 {
+		args = append(args, "--port", strconv.Itoa(lo.Port))
+	}
+
+	if lo.GPULayers > 0 {
+		args = append(args, "--n-gpu-layers", strconv.Itoa(lo.GPULayers))
+	}
+
+	if lo.ContextSize > 0 {
+		args = append(args, "--ctx-size", strconv.Itoa(lo.ContextSize))
+	}
+	return args
+}
+
+func (lo LlamaCppOpts) verifyModelGGUFPath(modelPath string) (bool, error) {
 	return helpers.FileExists(modelPath)
 }
