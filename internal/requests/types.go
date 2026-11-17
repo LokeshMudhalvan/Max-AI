@@ -1,6 +1,5 @@
 package requests
 
-// TODO: Improve the struct attributes. This is just a quick a prototype
 type InferenceRequest struct {
 	// Inference engine opts to be passed
 	EngineOpts EngineOpts

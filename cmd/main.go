@@ -4,8 +4,13 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/lokeshMudhalvan/Max-AI/internal/gpu"
+	"github.com/lokeshMudhalvan/Max-AI/internal/inference"
+	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
+	"github.com/lokeshMudhalvan/Max-AI/internal/workload"
 )
 
 func main() {
@@ -49,4 +54,23 @@ func main() {
 		fmt.Println("Used Memory:", usedMem)
 		fmt.Println("==================")
 	}
+
+	modelPath := "./gemma-4-12b-it-Q5_K_S.gguf"
+	testRequest := requests.InferenceRequest{
+		EngineOpts: &inference.LlamaCppOpts{
+			Modelpath: modelPath,
+			Port:      5003,
+		},
+	}
+	inferenceJob := workload.NewInferenceJob(testRequest)
+	cppEngine := inference.GetInferenceEngine("llamaCpp")
+	if err := cppEngine.Start(inferenceJob); err != nil {
+		logger.Error("failed to start cppEngine", "reason", err)
+		os.Exit(1)
+	}
+
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+	<-sigChan
+	cppEngine.Stop()
 }

@@ -46,7 +46,7 @@ func newLlamaCppEngine() *LlamaCppEngine {
 	}
 }
 
-func (l *LlamaCppEngine) Start(job *workload.InferenceJob, opts requests.EngineOpts) error {
+func (l *LlamaCppEngine) Start(job *workload.InferenceJob) error {
 	if err := l.serveModel(job.GetRequest().EngineOpts); err != nil {
 		return err
 	}
@@ -64,7 +64,7 @@ func (l *LlamaCppEngine) Stop() {
 func (l *LlamaCppEngine) Status() {}
 
 func (l *LlamaCppEngine) serveModel(opts requests.EngineOpts) error {
-	options, ok := opts.(LlamaCppOpts)
+	options, ok := opts.(*LlamaCppOpts)
 	if !ok {
 		return ErrInvalidLlamaCppOptions
 	}
@@ -87,7 +87,7 @@ func (l *LlamaCppEngine) serveModel(opts requests.EngineOpts) error {
 		args...,
 	)
 
-	if err := cmd.Run(); err != nil {
+	if err := cmd.Start(); err != nil {
 		return err
 	}
 	server := NewModelServer(cmd.Process, options.Host, options.Port)
@@ -104,7 +104,7 @@ type LlamaCppOpts struct {
 	ContextSize int
 }
 
-func (lo LlamaCppOpts) Validate() error {
+func (lo *LlamaCppOpts) Validate() error {
 	if lo.Modelpath == "" {
 		return ErrModelPathRequired
 	}
@@ -124,15 +124,16 @@ func (lo LlamaCppOpts) Validate() error {
 	return nil
 }
 
-func (lo LlamaCppOpts) GenerateArgs() []string {
+func (lo *LlamaCppOpts) GenerateArgs() []string {
 	var args []string
+
+	args = append(args, "-m", lo.Modelpath, "--port", strconv.Itoa(lo.Port))
 
 	if lo.Host != "" {
 		args = append(args, "--host", lo.Host)
-	}
-
-	if lo.Port > 0 {
-		args = append(args, "--port", strconv.Itoa(lo.Port))
+	} else {
+		lo.Host = "127.0.0.1"
+		args = append(args, "--host", lo.Host)
 	}
 
 	if lo.GPULayers > 0 {
@@ -145,6 +146,6 @@ func (lo LlamaCppOpts) GenerateArgs() []string {
 	return args
 }
 
-func (lo LlamaCppOpts) verifyModelGGUFPath(modelPath string) (bool, error) {
+func (lo *LlamaCppOpts) verifyModelGGUFPath(modelPath string) (bool, error) {
 	return helpers.FileExists(modelPath)
 }

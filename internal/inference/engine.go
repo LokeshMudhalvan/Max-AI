@@ -3,7 +3,6 @@ package inference
 import (
 	"os"
 
-	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
 	"github.com/lokeshMudhalvan/Max-AI/internal/workload"
 )
 
@@ -14,7 +13,7 @@ var engines = map[string]EngineCreator{
 // Runs the inference jobs through various inference engines
 type InferenceEngine interface {
 	// Method to start inference
-	Start(*workload.InferenceJob, requests.EngineOpts) error
+	Start(*workload.InferenceJob) error
 	// Method to stop inference
 	Stop()
 	// Method to view the status/progress of inference
