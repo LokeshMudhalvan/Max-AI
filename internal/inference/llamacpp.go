@@ -63,6 +63,14 @@ func (l *LlamaCppEngine) Stop() {
 
 func (l *LlamaCppEngine) Status() {}
 
+func (l *LlamaCppEngine) IsModelRunning() bool {
+	return true
+}
+
+func (l *LlamaCppEngine) StopModel() error {
+	return nil
+}
+
 func (l *LlamaCppEngine) serveModel(opts requests.EngineOpts) error {
 	options, ok := opts.(*LlamaCppOpts)
 	if !ok {

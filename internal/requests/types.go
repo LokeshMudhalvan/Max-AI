@@ -1,8 +1,21 @@
 package requests
 
+// Used to determine the priority of a job
+type PriorityClass int
+
+// Priority class constants are just place holders, might change the names in the future
+const (
+	PriorityLow PriorityClass = iota
+	PriorityMedium
+	PriorityHigh
+	PriorityCritical
+)
+
 type InferenceRequest struct {
 	// Inference engine opts to be passed
 	EngineOpts EngineOpts
+	// Optional: Priority of the request. Defaults to medium priority
+	Priority PriorityClass
 	// Optional: Number of layers to be loaded on to the GPU. By default all layers are loaded onto the GPU
 	GPULayers int
 	// Optional: To customize context length for the inference job

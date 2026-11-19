@@ -22,7 +22,7 @@ type InferenceJob struct {
 	pid         string
 	memoryUsage int
 	uptime      time.Duration
-	priority    PriorityClass
+	priority    requests.PriorityClass
 	request     requests.InferenceRequest
 }
 

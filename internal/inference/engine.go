@@ -18,6 +18,10 @@ type InferenceEngine interface {
 	Stop()
 	// Method to view the status/progress of inference
 	Status()
+	// Method to check if the engine is already running the model
+	IsModelRunning() bool
+	// Method to stop the running model
+	StopModel() error
 }
 
 type EngineCreator interface {
