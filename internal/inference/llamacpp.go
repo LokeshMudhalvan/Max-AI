@@ -63,11 +63,22 @@ func (l *LlamaCppEngine) Stop() {
 
 func (l *LlamaCppEngine) Status() {}
 
-func (l *LlamaCppEngine) IsModelRunning() bool {
-	return true
+func (l *LlamaCppEngine) IsModelRunning(modelPath string) bool {
+	file := helpers.GetFileName(modelPath)
+	_, ok := l.servers[file]
+	return ok
 }
 
-func (l *LlamaCppEngine) StopModel() error {
+// TODO: Make the StopModel respect the context of the current jobs and not erase all the context
+func (l *LlamaCppEngine) StopModel(file string) error {
+	server, ok := l.servers[file]
+	if !ok {
+		slog.Warn("model to stop does not exist, skipping.", "model", file)
+		return nil
+	}
+	if err := server.process.Kill(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -152,6 +163,10 @@ func (lo *LlamaCppOpts) GenerateArgs() []string {
 		args = append(args, "--ctx-size", strconv.Itoa(lo.ContextSize))
 	}
 	return args
+}
+
+func (lo *LlamaCppOpts) GetModelPath() string {
+	return lo.Modelpath
 }
 
 func (lo *LlamaCppOpts) verifyModelGGUFPath(modelPath string) (bool, error) {

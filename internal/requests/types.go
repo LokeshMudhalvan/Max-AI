@@ -27,4 +27,6 @@ type EngineOpts interface {
 	GenerateArgs() []string
 	// Method to validate required fields are present in the opts
 	Validate() error
+	// Method to get model path
+	GetModelPath() string
 }

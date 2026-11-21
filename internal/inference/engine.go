@@ -18,10 +18,10 @@ type InferenceEngine interface {
 	Stop()
 	// Method to view the status/progress of inference
 	Status()
-	// Method to check if the engine is already running the model
-	IsModelRunning() bool
+	// Method to check if the engine is already running the model from a given model path
+	IsModelRunning(string) bool
 	// Method to stop the running model
-	StopModel() error
+	StopModel(string) error
 }
 
 type EngineCreator interface {
