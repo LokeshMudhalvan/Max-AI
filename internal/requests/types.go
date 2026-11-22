@@ -9,6 +9,9 @@ const (
 	PriorityMedium
 	PriorityHigh
 	PriorityCritical
+	// The count of currently registered priorities.
+	// WARN: Do not add priority classes below PriorityCount.
+	PriorityCount
 )
 
 type InferenceRequest struct {

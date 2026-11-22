@@ -19,7 +19,7 @@ const (
 // Represents a single inferenceJob
 type InferenceJob struct {
 	state       State
-	pid         string
+	id          string
 	memoryUsage int
 	uptime      time.Duration
 	priority    requests.PriorityClass

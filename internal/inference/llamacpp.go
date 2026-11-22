@@ -9,7 +9,6 @@ import (
 
 	"github.com/lokeshMudhalvan/Max-AI/internal/helpers"
 	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
-	"github.com/lokeshMudhalvan/Max-AI/internal/workload"
 )
 
 var (
@@ -46,13 +45,6 @@ func newLlamaCppEngine() *LlamaCppEngine {
 	}
 }
 
-func (l *LlamaCppEngine) Start(job *workload.InferenceJob) error {
-	if err := l.serveModel(job.GetRequest().EngineOpts); err != nil {
-		return err
-	}
-	return nil
-}
-
 func (l *LlamaCppEngine) Stop() {
 	for file, server := range l.servers {
 		if err := server.process.Kill(); err != nil {
@@ -82,7 +74,7 @@ func (l *LlamaCppEngine) StopModel(file string) error {
 	return nil
 }
 
-func (l *LlamaCppEngine) serveModel(opts requests.EngineOpts) error {
+func (l *LlamaCppEngine) StartModel(opts requests.EngineOpts) error {
 	options, ok := opts.(*LlamaCppOpts)
 	if !ok {
 		return ErrInvalidLlamaCppOptions
