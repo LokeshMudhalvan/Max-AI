@@ -16,7 +16,10 @@ const (
 	CONTEXT_WINDOW int64 = 2 << 30 // 2GiB
 )
 
-var ErrNoFreeGPUs = errors.New("no free GPU instances")
+var (
+	ErrNoFreeGPUs = errors.New("no free GPU instances")
+	ErrNoGPUsFit  = errors.New("no GPU has enough total memory to fit model weights and context window")
+)
 
 type PriorityBasedScheduler struct {
 	engine     inference.InferenceEngine
@@ -38,7 +41,8 @@ func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.
 }
 
 func (p *PriorityBasedScheduler) New(job workload.InferenceJob) error {
-	modelPath := job.GetRequest().EngineOpts.GetModelPath()
+	engineOpts := job.GetRequest().EngineOpts
+	modelPath := engineOpts.GetModelPath()
 	running := p.engine.IsModelRunning(modelPath)
 	if !running {
 		size, err := p.vramRequired(modelPath)
@@ -49,8 +53,14 @@ func (p *PriorityBasedScheduler) New(job workload.InferenceJob) error {
 		instance, err := p.chooseBestGPU(size)
 		if err != nil {
 			if errors.Is(err, ErrNoFreeGPUs) {
-				// TODO: choose the models to be removed
+				if err = p.removeModels(instance, size); err != nil {
+					return err
+				}
 			}
+			return err
+		}
+		if err = p.engine.StartModel(engineOpts); err != nil {
+			slog.Error("failed to start LLM model", "modelPath", modelPath, "error", err)
 			return err
 		}
 	}
@@ -96,6 +106,13 @@ func (p *PriorityBasedScheduler) chooseBestGPU(requiredMemory int64) (gpu.Instan
 		if err != nil {
 			slog.Warn("could not list used memory for GPU", "uuid", instance.GetUUID(), "error", err)
 		}
+		totalMemory, err := instance.TotalMemory()
+		if err != nil {
+			slog.Warn("could not list total memory for GPU", "uuid", instance.GetUUID(), "error", err)
+		}
+		if totalMemory < uint64(requiredMemory) {
+			continue
+		}
 		usedMemMap[usedMemory] = instance
 		leastUsed = min(leastUsed, usedMemory)
 		if freeMemory < uint64(requiredMemory) {
@@ -104,7 +121,10 @@ func (p *PriorityBasedScheduler) chooseBestGPU(requiredMemory int64) (gpu.Instan
 		freeMemMap[freeMemory] = instance
 		leastFree = min(leastFree, freeMemory)
 	}
-
+	if leastUsed == math.MaxUint64 && leastFree == math.MaxUint64 {
+		slog.Error("no GPUs can fit the model", "error", err)
+		return nil, ErrNoGPUsFit
+	}
 	if leastFree == math.MaxUint64 {
 		return usedMemMap[leastUsed], ErrNoFreeGPUs
 	}
@@ -113,7 +133,6 @@ func (p *PriorityBasedScheduler) chooseBestGPU(requiredMemory int64) (gpu.Instan
 
 // Returns the string of modelPaths to be removed or an error if occured based on the memory to be freed.
 func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMemory int64) error {
-	var models []string
 	var leastPriority int
 	leastPriority = math.MaxInt
 	for {
@@ -133,6 +152,8 @@ func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMem
 				toRemove = model
 			}
 		}
-		models = append(models, toRemove)
+		if err = p.engine.StopModel(helpers.GetFileName(toRemove)); err != nil {
+			return err
+		}
 	}
 }

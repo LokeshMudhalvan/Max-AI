@@ -14,9 +14,12 @@ const (
 	PriorityCount
 )
 
+// WARN: Currently, if a model already exists, new EngineOpts will not overwrite the previous EngineOpts used.
 type InferenceRequest struct {
 	// Inference engine opts to be passed
 	EngineOpts EngineOpts
+	// The prompt to send the model
+	Prompt string
 	// Optional: Priority of the request. Defaults to medium priority
 	Priority PriorityClass
 	// Optional: Number of layers to be loaded on to the GPU. By default all layers are loaded onto the GPU
