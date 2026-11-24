@@ -1,4 +1,4 @@
-package inference
+package engines
 
 import (
 	"errors"
@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/lokeshMudhalvan/Max-AI/internal/helpers"
+	"github.com/lokeshMudhalvan/Max-AI/internal/inference"
 	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
 )
 
@@ -22,14 +23,14 @@ var (
 
 type LlamaCppEngineCreator struct{}
 
-func (lc LlamaCppEngineCreator) CreateEngine() InferenceEngine {
+func (lc LlamaCppEngineCreator) CreateEngine() inference.InferenceEngine {
 	return getLlamaCppEngine()
 }
 
 type LlamaCppEngine struct {
 	// Map of gguf file name and ModelServer
 	// In the future it might be changed to the map of file content hash and ModelServer, to have a true unique identity for each model
-	servers map[string]ModelServer
+	servers map[string]inference.ModelServer
 }
 
 func getLlamaCppEngine() *LlamaCppEngine {
@@ -41,13 +42,13 @@ func getLlamaCppEngine() *LlamaCppEngine {
 
 func newLlamaCppEngine() *LlamaCppEngine {
 	return &LlamaCppEngine{
-		servers: make(map[string]ModelServer),
+		servers: make(map[string]inference.ModelServer),
 	}
 }
 
 func (l *LlamaCppEngine) Stop() {
 	for file, server := range l.servers {
-		if err := server.process.Kill(); err != nil {
+		if err := server.Process.Kill(); err != nil {
 			slog.Error("failed to kill model started by llama-server", "GGUF file", file, "error", err)
 		}
 	}
@@ -68,7 +69,7 @@ func (l *LlamaCppEngine) StopModel(file string) error {
 		slog.Warn("model to stop does not exist, skipping.", "model", file)
 		return nil
 	}
-	if err := server.process.Kill(); err != nil {
+	if err := server.Process.Kill(); err != nil {
 		return err
 	}
 	return nil
@@ -101,7 +102,7 @@ func (l *LlamaCppEngine) StartModel(opts requests.EngineOpts) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	server := NewModelServer(cmd.Process, options.Host, options.Port)
+	server := inference.NewModelServer(cmd.Process, options.Host, options.Port)
 	l.servers[file] = server
 
 	return nil

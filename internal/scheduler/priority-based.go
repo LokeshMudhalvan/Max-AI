@@ -24,6 +24,7 @@ var (
 type PriorityBasedScheduler struct {
 	engine     inference.InferenceEngine
 	controller gpu.GPUController
+	client     inference.Client
 	// map of modelPath to their own priority queues
 	jobQueue map[string][]helpers.Queue[*workload.InferenceJob]
 	// map of GPU instances to models running on the GPU instance. Models are represented by modelPaths
@@ -63,6 +64,9 @@ func (p *PriorityBasedScheduler) New(job workload.InferenceJob) error {
 			slog.Error("failed to start LLM model", "modelPath", modelPath, "error", err)
 			return err
 		}
+	}
+	if err := p.client.Serve(job); err != nil {
+		return err
 	}
 	return nil
 }

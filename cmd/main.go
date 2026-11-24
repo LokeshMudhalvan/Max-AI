@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/lokeshMudhalvan/Max-AI/internal/bootstrap"
 	"github.com/lokeshMudhalvan/Max-AI/internal/gpu"
 	"github.com/lokeshMudhalvan/Max-AI/internal/inference"
 	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
@@ -14,6 +15,8 @@ import (
 )
 
 func main() {
+	bootstrap.RegisterInferenceEngines()
+	bootstrap.RegisterInferenceClients()
 	opts := slog.HandlerOptions{
 		AddSource: true,
 		Level:     slog.LevelDebug,

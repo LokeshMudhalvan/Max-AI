@@ -1,14 +1,13 @@
 package inference
 
 import (
+	"errors"
 	"os"
 
 	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
 )
 
-var engines = map[string]EngineCreator{
-	"llamaCpp": LlamaCppEngineCreator{},
-}
+var ErrInvalidEngine = errors.New("invalid inference engine")
 
 // Runs the inference jobs through various inference engines
 type InferenceEngine interface {
@@ -30,20 +29,23 @@ type EngineCreator interface {
 }
 
 type ModelServer struct {
-	process *os.Process
+	Process *os.Process
 	host    string
 	port    int
 }
 
 func NewModelServer(process *os.Process, host string, port int) ModelServer {
 	return ModelServer{
-		process: process,
+		Process: process,
 		host:    host,
 		port:    port,
 	}
 }
 
-func GetInferenceEngine(engine string) InferenceEngine {
-	factory := engines[engine]
-	return factory.CreateEngine()
+func GetInferenceEngine(engine string) (InferenceEngine, error) {
+	factory, ok := engines[engine]
+	if !ok {
+		return nil, ErrInvalidEngine
+	}
+	return factory.CreateEngine(), nil
 }

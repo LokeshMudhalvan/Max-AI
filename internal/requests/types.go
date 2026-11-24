@@ -22,10 +22,6 @@ type InferenceRequest struct {
 	Prompt string
 	// Optional: Priority of the request. Defaults to medium priority
 	Priority PriorityClass
-	// Optional: Number of layers to be loaded on to the GPU. By default all layers are loaded onto the GPU
-	GPULayers int
-	// Optional: To customize context length for the inference job
-	Context int
 }
 
 type EngineOpts interface {
@@ -35,4 +31,9 @@ type EngineOpts interface {
 	Validate() error
 	// Method to get model path
 	GetModelPath() string
+}
+
+type ClientOpts interface {
+	// Method to validate required fields are present in the opts
+	ValidateClientOpts() error
 }
