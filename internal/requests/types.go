@@ -18,10 +18,8 @@ const (
 type InferenceRequest struct {
 	// Inference engine opts to be passed
 	EngineOpts EngineOpts
-	// The prompt to send the model
-	Prompt string
-	// Optional: Priority of the request. Defaults to medium priority
-	Priority PriorityClass
+	// Inference client opts to be passed
+	ClientOpts ClientOpts
 }
 
 type EngineOpts interface {
