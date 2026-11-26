@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"os"
@@ -33,11 +34,12 @@ type PriorityBasedScheduler struct {
 	modelScore map[string]int
 }
 
-func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.GPUController) *PriorityBasedScheduler {
+func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.GPUController, client inference.Client) *PriorityBasedScheduler {
 	return &PriorityBasedScheduler{
 		engine:     engine,
 		controller: controller,
 		jobQueue:   make(map[string][]helpers.Queue[*workload.InferenceJob]),
+		client:     client,
 	}
 }
 
@@ -65,9 +67,11 @@ func (p *PriorityBasedScheduler) New(job workload.InferenceJob) error {
 			return err
 		}
 	}
-	if err := p.client.Serve(job); err != nil {
+	res, err := p.client.Serve(job.GetRequest().ClientOpts)
+	if err != nil {
 		return err
 	}
+	fmt.Println(res)
 	return nil
 }
 

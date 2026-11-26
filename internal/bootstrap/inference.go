@@ -15,7 +15,7 @@ func RegisterInferenceEngines() {
 }
 
 func RegisterInferenceClients() {
-	if err := inference.RegisterClients("llamacpp", clients.OpenAIClientCreator{}); err != nil {
-		slog.Error("failed to register engine creator", "engine", "llamacpp", "error", err)
+	if err := inference.RegisterClients("openai", clients.OpenAIClientCreator{}); err != nil {
+		slog.Error("failed to register client creator", "client", "opneai", "error", err)
 	}
 }

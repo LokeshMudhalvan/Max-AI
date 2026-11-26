@@ -35,7 +35,7 @@ type OpenAIClientOpts struct {
 	Temperature float64
 }
 
-func (oo OpenAIClientOpts) ValidateClientOpts() error {
+func (oo *OpenAIClientOpts) ValidateClientOpts() error {
 	if oo.BaseURL == "" {
 		return ErrBaseURLRequired
 	}
@@ -45,7 +45,7 @@ func (oo OpenAIClientOpts) ValidateClientOpts() error {
 	return nil
 }
 
-func (oo OpenAIClientOpts) GenerateOptsAndParams() (openai.ChatCompletionNewParams, []option.RequestOption) {
+func (oo *OpenAIClientOpts) GenerateOptsAndParams() (openai.ChatCompletionNewParams, []option.RequestOption) {
 	var options []option.RequestOption
 	params := openai.ChatCompletionNewParams{}
 	options = append(options, option.WithBaseURL(oo.BaseURL))
@@ -75,7 +75,7 @@ func newOpenAIClient() *OpenAIClient {
 }
 
 func (o *OpenAIClient) Serve(opts requests.ClientOpts) (string, error) {
-	clientOpts := opts.(OpenAIClientOpts)
+	clientOpts := opts.(*OpenAIClientOpts)
 	if err := clientOpts.ValidateClientOpts(); err != nil {
 		return "", err
 	}

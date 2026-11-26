@@ -10,7 +10,10 @@ import (
 	"github.com/lokeshMudhalvan/Max-AI/internal/bootstrap"
 	"github.com/lokeshMudhalvan/Max-AI/internal/gpu"
 	"github.com/lokeshMudhalvan/Max-AI/internal/inference"
+	"github.com/lokeshMudhalvan/Max-AI/internal/inference/clients"
+	"github.com/lokeshMudhalvan/Max-AI/internal/inference/engines"
 	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
+	"github.com/lokeshMudhalvan/Max-AI/internal/scheduler"
 	"github.com/lokeshMudhalvan/Max-AI/internal/workload"
 )
 
@@ -60,17 +63,38 @@ func main() {
 
 	modelPath := "./gemma-4-12b-it-Q5_K_S.gguf"
 	testRequest := requests.InferenceRequest{
-		EngineOpts: &inference.LlamaCppOpts{
+		EngineOpts: &engines.LlamaCppOpts{
 			Modelpath: modelPath,
 			Port:      5003,
 		},
+		ClientOpts: &clients.OpenAIClientOpts{
+			Prompt:  "explain the tower of hanoi problem",
+			BaseURL: "http://localhost:5003/v1",
+		},
 	}
 	inferenceJob := workload.NewInferenceJob(testRequest)
-	cppEngine := inference.GetInferenceEngine("llamaCpp")
-	if err := cppEngine.Start(inferenceJob); err != nil {
-		logger.Error("failed to start cppEngine", "reason", err)
+	cppEngine, err := inference.GetInferenceEngine("llamacpp")
+	if err != nil {
+		logger.Error("failed to get cppEngine", "reason", err)
 		os.Exit(1)
 	}
+	client, err := inference.GetInferenceClient("openai")
+	if err != nil {
+		logger.Error("failed to get openai client", "reason", err)
+		// cppEngine.Stop()
+		os.Exit(1)
+	}
+	scheduler := scheduler.NewPriorityBasedSchedular(cppEngine, controller, client)
+	if err := scheduler.New(*inferenceJob); err != nil {
+		logger.Error("failed to schedule", "reason", err)
+		// cppEngine.Stop()
+		os.Exit(1)
+	}
+	fmt.Println("schedule completed")
+	// if err := cppEngine.Start(inferenceJob); err != nil {
+	// 	logger.Error("failed to start cppEngine", "reason", err)
+	// 	os.Exit(1)
+	// }
 
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
