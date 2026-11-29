@@ -10,7 +10,7 @@ var ErrInvalidClient = errors.New("invalid inference client")
 
 type Client interface {
 	// method to serve the request
-	Serve(requests.ClientOpts) (string, error)
+	Serve(requests.ClientOpts, string) (string, error)
 }
 
 type ClientCreator interface {

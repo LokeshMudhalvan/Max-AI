@@ -61,7 +61,7 @@ func main() {
 		fmt.Println("==================")
 	}
 
-	modelPath := "./gemma-4-12b-it-Q5_K_S.gguf"
+	modelPath := "/home/lokesh/llama.cpp/models/gemma-4-12b-it-Q5_K_S.gguf"
 	testRequest := requests.InferenceRequest{
 		EngineOpts: &engines.LlamaCppOpts{
 			Modelpath: modelPath,

@@ -67,7 +67,7 @@ func (p *PriorityBasedScheduler) New(job workload.InferenceJob) error {
 			return err
 		}
 	}
-	res, err := p.client.Serve(job.GetRequest().ClientOpts)
+	res, err := p.client.Serve(job.GetRequest().ClientOpts, engineOpts.GetModelPath())
 	if err != nil {
 		return err
 	}
