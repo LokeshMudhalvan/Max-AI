@@ -3,7 +3,7 @@ package clients
 import (
 	"context"
 	"errors"
-	"math"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -112,15 +112,28 @@ func (o *OpenAIClient) Serve(opts requests.ClientOpts, model string) (string, er
 	return resp.Choices[0].Message.Content, nil
 }
 
-// TODO: Complete waitForModel function
 func (o *OpenAIClient) waitForModel(ctx context.Context, opts []option.RequestOption, model string) error {
 	minWait := 500 * time.Millisecond
 	n := 0
-	wait := minWait * (1 << n)
+	wait := 0 * time.Millisecond
 	for {
-		m, err := o.client.Models.List(ctx, opts...)
-		if err != nil {
-			return err
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
 		}
+
+		slog.Info("Listing all models")
+		models, err := o.client.Models.List(ctx, opts...)
+		if err == nil {
+			for _, m := range models.Data {
+				if m.ID == model {
+					return nil
+				}
+			}
+		}
+		wait = minWait * (1 << n)
+		n += 1
+		slog.Info("Model not found. Retrying", "model", model)
 	}
 }
