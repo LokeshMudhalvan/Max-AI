@@ -18,7 +18,7 @@ func FileExists(path string) (bool, error) {
 
 func GetFileName(path string) string {
 	path = strings.TrimRight(path, "/")
-	splitPath := strings.Split(path, "")
+	splitPath := strings.Split(path, "/")
 	file := splitPath[len(splitPath)-1]
 	return file
 }
