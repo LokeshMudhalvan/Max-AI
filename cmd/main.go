@@ -102,7 +102,7 @@ func main() {
 	}
 	scheduler := scheduler.NewPriorityBasedSchedular(cppEngine, controller, client)
 	go func() {
-		if err := scheduler.New(*inferenceJob); err != nil {
+		if err := scheduler.New(inferenceJob); err != nil {
 			logger.Error("failed to schedule job 1", "reason", err)
 			// cppEngine.Stop()
 			// os.Exit(1)
@@ -111,7 +111,7 @@ func main() {
 	}()
 	time.After(1 * time.Second)
 	go func() {
-		if err := scheduler.New(*inferenceJob1); err != nil {
+		if err := scheduler.New(inferenceJob1); err != nil {
 			logger.Error("failed to schedule job 2", "reason", err)
 			// cppEngine.Stop()
 			// os.Exit(1)

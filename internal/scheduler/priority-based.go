@@ -10,6 +10,7 @@ import (
 	"github.com/lokeshMudhalvan/Max-AI/internal/gpu"
 	"github.com/lokeshMudhalvan/Max-AI/internal/helpers"
 	"github.com/lokeshMudhalvan/Max-AI/internal/inference"
+	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
 	"github.com/lokeshMudhalvan/Max-AI/internal/workload"
 )
 
@@ -22,12 +23,13 @@ var (
 	ErrNoGPUsFit  = errors.New("no GPU has enough total memory to fit model weights and context window")
 )
 
+// A job runs to completion unless a higher priority job is scheduled
 type PriorityBasedScheduler struct {
 	engine     inference.InferenceEngine
 	controller gpu.GPUController
 	client     inference.Client
 	// map of modelPath to their own priority queues
-	jobQueue map[string][]helpers.Queue[*workload.InferenceJob]
+	jobQueue map[string]map[requests.PriorityClass]*helpers.Queue[*workload.InferenceJob]
 	// map of GPU instances to models running on the GPU instance. Models are represented by modelPaths
 	gpuModels map[gpu.Instance][]string
 	// map of modelPath to its score. Score is calculated based on priority of jobs scheduled for a model.
@@ -38,14 +40,32 @@ func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.
 	return &PriorityBasedScheduler{
 		engine:     engine,
 		controller: controller,
-		jobQueue:   make(map[string][]helpers.Queue[*workload.InferenceJob]),
+		jobQueue:   make(map[string]map[requests.PriorityClass]*helpers.Queue[*workload.InferenceJob]),
 		client:     client,
 	}
 }
 
-func (p *PriorityBasedScheduler) New(job workload.InferenceJob) error {
+// TODO: 1.Keep track of currently running jobs
+// 2. Figure out how to ensure a job is completed
+// 3. Implement killing of a process (such as a model server)
+// 4. Choose which model to run next. This can be done by looking at all the currently queued jobs and calculating a score based on priority and number of jobs
+// 5. Dynamic priority class update based on how long a request/job has been waiting
+// 6. Checkpointing the kv cache or other methods to resume inference even after shutting down the server must be explored as well
+func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 	engineOpts := job.GetRequest().EngineOpts
 	modelPath := engineOpts.GetModelPath()
+	priority := job.GetPriority()
+
+	if !p.doesModelEntryExist(modelPath) {
+		p.jobQueue[modelPath] = make(map[requests.PriorityClass]*helpers.Queue[*workload.InferenceJob])
+	}
+
+	if !p.doesPriorityEntryExist(modelPath, priority) {
+		p.jobQueue[modelPath][priority] = helpers.NewQueue[*workload.InferenceJob]()
+	}
+
+	p.jobQueue[modelPath][priority].Enqueue(job)
+
 	running := p.engine.IsModelRunning(modelPath)
 	if !running {
 		size, err := p.vramRequired(modelPath)
@@ -164,4 +184,14 @@ func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMem
 			return err
 		}
 	}
+}
+
+func (p *PriorityBasedScheduler) doesModelEntryExist(modelPath string) bool {
+	_, ok := p.jobQueue[modelPath]
+	return ok
+}
+
+func (p *PriorityBasedScheduler) doesPriorityEntryExist(modelPath string, priority requests.PriorityClass) bool {
+	_, ok := p.jobQueue[modelPath][priority]
+	return ok
 }

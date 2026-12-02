@@ -41,3 +41,11 @@ func (i *InferenceJob) SetState(state State) {
 func (i *InferenceJob) GetRequest() requests.InferenceRequest {
 	return i.request
 }
+
+func (i *InferenceJob) GetPriority() requests.PriorityClass {
+	return i.priority
+}
+
+func (i *InferenceJob) SetPriority(priority requests.PriorityClass) {
+	i.priority = priority
+}
