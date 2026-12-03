@@ -72,6 +72,7 @@ func (l *LlamaCppEngine) StopModel(file string) error {
 	if err := server.Process.Kill(); err != nil {
 		return err
 	}
+	delete(l.servers, file)
 	return nil
 }
 
@@ -102,10 +103,18 @@ func (l *LlamaCppEngine) StartModel(opts requests.EngineOpts) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	server := inference.NewModelServer(cmd.Process, options.Host, options.Port)
+	server := inference.NewModelServer(file, cmd.Process, options.Host, options.Port)
 	l.servers[file] = server
 
 	return nil
+}
+
+func (l *LlamaCppEngine) GetAllModels() []string {
+	var models []string
+	for model := range l.servers {
+		models = append(models, model)
+	}
+	return models
 }
 
 type LlamaCppOpts struct {

@@ -30,6 +30,8 @@ type PriorityBasedScheduler struct {
 	client     inference.Client
 	// map of modelPath to their own priority queues
 	jobQueue map[string]map[requests.PriorityClass]*helpers.Queue[*workload.InferenceJob]
+	// array of currently running jobs
+	running []*workload.InferenceJob
 	// map of GPU instances to models running on the GPU instance. Models are represented by modelPaths
 	gpuModels map[gpu.Instance][]string
 	// map of modelPath to its score. Score is calculated based on priority of jobs scheduled for a model.
@@ -96,6 +98,19 @@ func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 }
 
 func (p *PriorityBasedScheduler) Preempt() {
+}
+
+// Decides which model to run based on priority
+func (p *PriorityBasedScheduler) chooseModelsToRun() []string {
+}
+
+// Score is calculated each time a new job is scheduled
+func (p *PriorityBasedScheduler) computeModelScores(priority requests.PriorityClass, modelPath string) {
+	_, ok := p.modelScore[modelPath]
+	if !ok {
+		p.modelScore[modelPath] = 0
+	}
+	p.modelScore[modelPath] += int(priority)
 }
 
 // approximately calculates the VRAM required to run the model required for the inference job

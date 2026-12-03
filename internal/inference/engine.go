@@ -21,6 +21,8 @@ type InferenceEngine interface {
 	StartModel(requests.EngineOpts) error
 	// Method to stop the running model
 	StopModel(string) error
+	// Method to get all models running on the engine
+	GetAllModels() []string
 }
 
 type EngineCreator interface {
@@ -29,13 +31,15 @@ type EngineCreator interface {
 }
 
 type ModelServer struct {
+	Name    string
 	Process *os.Process
 	host    string
 	port    int
 }
 
-func NewModelServer(process *os.Process, host string, port int) ModelServer {
+func NewModelServer(name string, process *os.Process, host string, port int) ModelServer {
 	return ModelServer{
+		Name:    name,
 		Process: process,
 		host:    host,
 		port:    port,
