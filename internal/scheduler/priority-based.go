@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"container/heap"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -50,9 +51,8 @@ func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.
 // TODO: 1.Keep track of currently running jobs
 // 2. Figure out how to ensure a job is completed
 // 3. Implement killing of a process (such as a model server)
-// 4. Choose which model to run next. This can be done by looking at all the currently queued jobs and calculating a score based on priority and number of jobs
-// 5. Dynamic priority class update based on how long a request/job has been waiting
-// 6. Checkpointing the kv cache or other methods to resume inference even after shutting down the server must be explored as well
+// 4. Dynamic priority class update based on how long a request/job has been waiting
+// 5. Checkpointing the kv cache or other methods to resume inference even after shutting down the server must be explored as well
 func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 	engineOpts := job.GetRequest().EngineOpts
 	modelPath := engineOpts.GetModelPath()
@@ -68,27 +68,12 @@ func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 
 	p.jobQueue[modelPath][priority].Enqueue(job)
 
-	running := p.engine.IsModelRunning(modelPath)
-	if !running {
-		size, err := p.vramRequired(modelPath)
-		if err != nil {
-			slog.Error("failed to compute required vram size to run the model", "error", err)
-			return err
-		}
-		instance, err := p.chooseBestGPU(size)
-		if err != nil {
-			if errors.Is(err, ErrNoFreeGPUs) {
-				if err = p.removeModels(instance, size); err != nil {
-					return err
-				}
-			}
-			return err
-		}
-		if err = p.engine.StartModel(engineOpts); err != nil {
-			slog.Error("failed to start LLM model", "modelPath", modelPath, "error", err)
-			return err
-		}
+	p.computeModelScores(priority, modelPath)
+
+	if err := p.runModelsOnPriority(engineOpts); err != nil {
+		return err
 	}
+
 	res, err := p.client.Serve(job.GetRequest().ClientOpts, engineOpts.GetModelPath())
 	if err != nil {
 		return err
@@ -100,8 +85,46 @@ func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 func (p *PriorityBasedScheduler) Preempt() {
 }
 
-// Decides which model to run based on priority
-func (p *PriorityBasedScheduler) chooseModelsToRun() []string {
+// Decides which model to run based on priority, and runs them
+func (p *PriorityBasedScheduler) runModelsOnPriority(opts requests.EngineOpts) error {
+	var priorities modelPriorityQueue
+
+	for k, v := range p.modelScore {
+		// Enter negative score as the heap implementation is a min heap
+		mp := newModelPriority(k, -v)
+		priorities = append(priorities, mp)
+	}
+	heap.Init(&priorities)
+
+	for priorities.Len() > 0 {
+		mp, ok := priorities.Pop().(modelPriority)
+		if !ok {
+			return fmt.Errorf("failed to type cast to modelPriority")
+		}
+		modelPath := mp.model
+		running := p.engine.IsModelRunning(modelPath)
+		if !running {
+			size, err := p.vramRequired(modelPath)
+			if err != nil {
+				slog.Error("failed to compute required vram size to run the model", "error", err)
+				return err
+			}
+			instance, remove, err := p.chooseBestGPU(size)
+			if err != nil {
+				return err
+			}
+			if remove {
+				if err = p.removeModels(instance, size); err != nil {
+					return err
+				}
+			}
+			if err = p.engine.StartModel(opts); err != nil {
+				slog.Error("failed to start LLM model", "modelPath", modelPath, "error", err)
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Score is calculated each time a new job is scheduled
@@ -126,11 +149,12 @@ func (p *PriorityBasedScheduler) vramRequired(modelPath string) (int64, error) {
 // Method to choose the most desirable GPU to run the model on.
 // Current logic chooses the GPU with least memory that can run the model
 // or chooses the GPU with the least used memory to replace the existing model weigths.
-func (p *PriorityBasedScheduler) chooseBestGPU(requiredMemory int64) (gpu.Instance, error) {
+// Returns the GPU instance to schedule on, if existing models have to removed, and error
+func (p *PriorityBasedScheduler) chooseBestGPU(requiredMemory int64) (gpu.Instance, bool, error) {
 	instances, err := p.controller.GetInstances()
 	if err != nil {
 		slog.Error("no GPU instances found for the given controller.", "error", err)
-		return nil, err
+		return nil, false, err
 	}
 	// Chooses the gpu with the least amount of memory that can run the model
 	var leastFree uint64
@@ -166,18 +190,30 @@ func (p *PriorityBasedScheduler) chooseBestGPU(requiredMemory int64) (gpu.Instan
 	}
 	if leastUsed == math.MaxUint64 && leastFree == math.MaxUint64 {
 		slog.Error("no GPUs can fit the model", "error", err)
-		return nil, ErrNoGPUsFit
+		return nil, false, ErrNoGPUsFit
 	}
 	if leastFree == math.MaxUint64 {
-		return usedMemMap[leastUsed], ErrNoFreeGPUs
+		return usedMemMap[leastUsed], true, ErrNoFreeGPUs
 	}
-	return freeMemMap[leastFree], nil
+	return freeMemMap[leastFree], false, nil
 }
 
 // Returns the string of modelPaths to be removed or an error if occured based on the memory to be freed.
 func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMemory int64) error {
-	var leastPriority int
-	leastPriority = math.MaxInt
+	var priorities modelPriorityQueue
+
+	gpuModels := p.gpuModels[instance]
+	for _, model := range gpuModels {
+		score := p.modelScore[model]
+		mp := newModelPriority(model, score)
+		priorities = append(priorities, mp)
+		// if priority < leastPriority {
+		// 	leastPriority = priority
+		// 	toRemove = model
+		// }
+	}
+	heap.Init(&priorities)
+
 	for {
 		freeMemory, err := instance.FreeMemory()
 		if err != nil {
@@ -186,16 +222,11 @@ func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMem
 		if freeMemory >= uint64(requiredMemory) {
 			return nil
 		}
-		gpuModels := p.gpuModels[instance]
-		var toRemove string
-		for _, model := range gpuModels {
-			priority := p.modelScore[model]
-			if priority < leastPriority {
-				leastPriority = priority
-				toRemove = model
-			}
+		mp, ok := priorities.Pop().(modelPriority)
+		if !ok {
+			return fmt.Errorf("failed to type cast to modelPriority")
 		}
-		if err = p.engine.StopModel(helpers.GetFileName(toRemove)); err != nil {
+		if err = p.engine.StopModel(helpers.GetFileName(mp.model)); err != nil {
 			return err
 		}
 	}
