@@ -20,9 +20,17 @@ const (
 )
 
 var (
-	ErrNoFreeGPUs = errors.New("no free GPU instances")
-	ErrNoGPUsFit  = errors.New("no GPU has enough total memory to fit model weights and context window")
+	ErrNoFreeGPUs       = errors.New("no free GPU instances")
+	ErrNoGPUsFit        = errors.New("no GPU has enough total memory to fit model weights and context window")
+	ErrNoGPUsSchedulabe = errors.New("no free GPUs to run the model this cycle")
 )
+
+type GPUInfo struct {
+	// The VRAM which is unschedulable as other models in the same cycle are running
+	unschedulable uint64
+	// The models running on the GPU
+	models []string
+}
 
 // A job runs to completion unless a higher priority job is scheduled
 type PriorityBasedScheduler struct {
@@ -33,8 +41,8 @@ type PriorityBasedScheduler struct {
 	jobQueue map[string]map[requests.PriorityClass]*helpers.Queue[*workload.InferenceJob]
 	// array of currently running jobs
 	running []*workload.InferenceJob
-	// map of GPU instances to models running on the GPU instance. Models are represented by modelPaths
-	gpuModels map[gpu.Instance][]string
+	// map of GPU instances to their GPU information
+	gpuMetadata map[gpu.Instance]GPUInfo
 	// map of modelPath to its score. Score is calculated based on priority of jobs scheduled for a model.
 	modelScore map[string]int
 }
@@ -88,6 +96,8 @@ func (p *PriorityBasedScheduler) Preempt() {
 // Decides which model to run based on priority, and runs them
 func (p *PriorityBasedScheduler) runModelsOnPriority(opts requests.EngineOpts) error {
 	var priorities modelPriorityQueue
+	// Array of the models scheduled in this cycle
+	var currentlyScheduled []string
 
 	for k, v := range p.modelScore {
 		// Enter negative score as the heap implementation is a min heap
@@ -95,28 +105,29 @@ func (p *PriorityBasedScheduler) runModelsOnPriority(opts requests.EngineOpts) e
 		priorities = append(priorities, mp)
 	}
 	heap.Init(&priorities)
-
+	// TODO: find which GPU is running the model and reduce schedulable memory by size of the model for each GPU instance
 	for priorities.Len() > 0 {
 		mp, ok := priorities.Pop().(modelPriority)
 		if !ok {
 			return fmt.Errorf("failed to type cast to modelPriority")
 		}
 		modelPath := mp.model
+		currentlyScheduled = append(currentlyScheduled, modelPath)
 		running := p.engine.IsModelRunning(modelPath)
+		size, err := p.vramRequired(modelPath)
+		if err != nil {
+			slog.Error("failed to compute required vram size to run the model", "error", err)
+			return err
+		}
 		if !running {
-			size, err := p.vramRequired(modelPath)
+			instance, err := p.chooseBestGPU(size)
 			if err != nil {
-				slog.Error("failed to compute required vram size to run the model", "error", err)
-				return err
-			}
-			instance, remove, err := p.chooseBestGPU(size)
-			if err != nil {
-				return err
-			}
-			if remove {
-				if err = p.removeModels(instance, size); err != nil {
-					return err
+				if errors.Is(err, ErrNoFreeGPUs) {
+					if err = p.removeModels(instance, size, currentlyScheduled); err != nil {
+						return err
+					}
 				}
+				return err
 			}
 			if err = p.engine.StartModel(opts); err != nil {
 				slog.Error("failed to start LLM model", "modelPath", modelPath, "error", err)
@@ -150,16 +161,18 @@ func (p *PriorityBasedScheduler) vramRequired(modelPath string) (int64, error) {
 // Current logic chooses the GPU with least memory that can run the model
 // or chooses the GPU with the least used memory to replace the existing model weigths.
 // Returns the GPU instance to schedule on, if existing models have to removed, and error
-func (p *PriorityBasedScheduler) chooseBestGPU(requiredMemory int64) (gpu.Instance, bool, error) {
+func (p *PriorityBasedScheduler) chooseBestGPU(requiredMemory int64) (gpu.Instance, error) {
 	instances, err := p.controller.GetInstances()
 	if err != nil {
 		slog.Error("no GPU instances found for the given controller.", "error", err)
-		return nil, false, err
+		return nil, err
 	}
 	// Chooses the gpu with the least amount of memory that can run the model
 	var leastFree uint64
 	// Chooses the gpu with the least amount of used memory to remove existing model weights
 	var leastUsed uint64
+	// Separates models whose weights do not fit in the GPU from those which are not schedulabe in the current cycle
+	var unschedulable bool
 	freeMemMap := make(map[uint64]gpu.Instance)
 	usedMemMap := make(map[uint64]gpu.Instance)
 	leastFree = math.MaxUint64
@@ -174,10 +187,16 @@ func (p *PriorityBasedScheduler) chooseBestGPU(requiredMemory int64) (gpu.Instan
 			slog.Warn("could not list used memory for GPU", "uuid", instance.GetUUID(), "error", err)
 		}
 		totalMemory, err := instance.TotalMemory()
+		// Reduce the memory allocated for other models running this cycle
+		totalMemoryAfter := totalMemory - p.gpuMetadata[instance].unschedulable
 		if err != nil {
 			slog.Warn("could not list total memory for GPU", "uuid", instance.GetUUID(), "error", err)
 		}
 		if totalMemory < uint64(requiredMemory) {
+			continue
+		}
+		if totalMemoryAfter < uint64(requiredMemory) {
+			unschedulable = true
 			continue
 		}
 		usedMemMap[usedMemory] = instance
@@ -189,32 +208,36 @@ func (p *PriorityBasedScheduler) chooseBestGPU(requiredMemory int64) (gpu.Instan
 		leastFree = min(leastFree, freeMemory)
 	}
 	if leastUsed == math.MaxUint64 && leastFree == math.MaxUint64 {
-		slog.Error("no GPUs can fit the model", "error", err)
-		return nil, false, ErrNoGPUsFit
+		if unschedulable {
+			slog.Error("no GPUs can fit the model, as other higher priority models are running")
+			return nil, ErrNoGPUsSchedulabe
+		}
+		slog.Error("no GPUs can fit the model")
+		return nil, ErrNoGPUsFit
 	}
 	if leastFree == math.MaxUint64 {
-		return usedMemMap[leastUsed], true, ErrNoFreeGPUs
+		return usedMemMap[leastUsed], ErrNoFreeGPUs
 	}
-	return freeMemMap[leastFree], false, nil
+	return freeMemMap[leastFree], nil
 }
 
 // Returns the string of modelPaths to be removed or an error if occured based on the memory to be freed.
-func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMemory int64) error {
+// Parameters:
+//   - instance: It is the GPU instance where the remove models action takes place
+//   - requiredMemory: Amount of memory to clear up from the GPU
+//   - toNotRemove: List of models to not remove
+func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMemory int64, toNotRemove []string) error {
 	var priorities modelPriorityQueue
 
-	gpuModels := p.gpuModels[instance]
+	gpuModels := p.gpuMetadata[instance].models
 	for _, model := range gpuModels {
 		score := p.modelScore[model]
 		mp := newModelPriority(model, score)
 		priorities = append(priorities, mp)
-		// if priority < leastPriority {
-		// 	leastPriority = priority
-		// 	toRemove = model
-		// }
 	}
 	heap.Init(&priorities)
 
-	for {
+	for priorities.Len() > 0 {
 		freeMemory, err := instance.FreeMemory()
 		if err != nil {
 			return err
@@ -230,6 +253,8 @@ func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMem
 			return err
 		}
 	}
+
+	return nil
 }
 
 func (p *PriorityBasedScheduler) doesModelEntryExist(modelPath string) bool {

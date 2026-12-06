@@ -4,7 +4,6 @@ import (
 	"log/slog"
 
 	"github.com/NVIDIA/go-nvml/pkg/nvml"
-	"github.com/lokeshMudhalvan/Max-AI/internal/workload"
 )
 
 type NvidiaGPUController struct {
@@ -49,13 +48,11 @@ func (nc NvidiaGPUController) Close() error {
 type NvidiaGPUInstance struct {
 	uuid   string
 	device nvml.Device
-	jobs   []*workload.InferenceJob
 }
 
 func NewNvidiaGPUInstance(device nvml.Device) *NvidiaGPUInstance {
 	n := &NvidiaGPUInstance{
 		device: device,
-		jobs:   make([]*workload.InferenceJob, 0),
 	}
 	uuid, ret := device.GetUUID()
 	if ret != nvml.SUCCESS {
@@ -68,10 +65,6 @@ func NewNvidiaGPUInstance(device nvml.Device) *NvidiaGPUInstance {
 
 func (n *NvidiaGPUInstance) GetUUID() string {
 	return n.uuid
-}
-
-func (n *NvidiaGPUInstance) ListJobs() []*workload.InferenceJob {
-	return n.jobs
 }
 
 func (n *NvidiaGPUInstance) TotalMemory() (uint64, error) {
@@ -96,12 +89,6 @@ func (n *NvidiaGPUInstance) FreeMemory() (uint64, error) {
 		return 0, err
 	}
 	return info.Free, nil
-}
-
-func (n *NvidiaGPUInstance) AddJob(job *workload.InferenceJob) error {
-	// TODO: Add the actual logic to add a job to the GPU
-	n.jobs = append(n.jobs, job)
-	return nil
 }
 
 func (n *NvidiaGPUInstance) getMemoryInfo() (nvml.Memory_v2, error) {
