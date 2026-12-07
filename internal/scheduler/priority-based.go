@@ -38,20 +38,23 @@ type PriorityBasedScheduler struct {
 	controller gpu.GPUController
 	client     inference.Client
 	// map of modelPath to their own priority queues
-	jobQueue map[string]map[requests.PriorityClass]*helpers.Queue[*workload.InferenceJob]
+	jobQueue map[string]*jobPriorityQueue
 	// array of currently running jobs
 	running []*workload.InferenceJob
 	// map of GPU instances to their GPU information
-	gpuMetadata map[gpu.Instance]GPUInfo
+	gpuMetadata map[gpu.Instance]*GPUInfo
+	// map of model to GPU instance for easier lookup
+	modelToGPU map[string]gpu.Instance
 	// map of modelPath to its score. Score is calculated based on priority of jobs scheduled for a model.
 	modelScore map[string]int
+	// max number of requests to be handled concurrently
+	concurrency int
 }
 
 func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.GPUController, client inference.Client) *PriorityBasedScheduler {
 	return &PriorityBasedScheduler{
 		engine:     engine,
 		controller: controller,
-		jobQueue:   make(map[string]map[requests.PriorityClass]*helpers.Queue[*workload.InferenceJob]),
 		client:     client,
 	}
 }
@@ -67,14 +70,12 @@ func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 	priority := job.GetPriority()
 
 	if !p.doesModelEntryExist(modelPath) {
-		p.jobQueue[modelPath] = make(map[requests.PriorityClass]*helpers.Queue[*workload.InferenceJob])
+		jq := make(jobPriorityQueue, 0)
+		heap.Init(&jq)
+		p.jobQueue[modelPath] = &jq
 	}
 
-	if !p.doesPriorityEntryExist(modelPath, priority) {
-		p.jobQueue[modelPath][priority] = helpers.NewQueue[*workload.InferenceJob]()
-	}
-
-	p.jobQueue[modelPath][priority].Enqueue(job)
+	p.jobQueue[modelPath].Push(job)
 
 	p.computeModelScores(priority, modelPath)
 
@@ -96,8 +97,8 @@ func (p *PriorityBasedScheduler) Preempt() {
 // Decides which model to run based on priority, and runs them
 func (p *PriorityBasedScheduler) runModelsOnPriority(opts requests.EngineOpts) error {
 	var priorities modelPriorityQueue
-	// Array of the models scheduled in this cycle
-	var currentlyScheduled []string
+	// Hashset of the models scheduled in this cycle
+	currentlyScheduled := make(map[string]struct{})
 
 	for k, v := range p.modelScore {
 		// Enter negative score as the heap implementation is a min heap
@@ -105,14 +106,13 @@ func (p *PriorityBasedScheduler) runModelsOnPriority(opts requests.EngineOpts) e
 		priorities = append(priorities, mp)
 	}
 	heap.Init(&priorities)
-	// TODO: find which GPU is running the model and reduce schedulable memory by size of the model for each GPU instance
+
 	for priorities.Len() > 0 {
 		mp, ok := priorities.Pop().(modelPriority)
 		if !ok {
 			return fmt.Errorf("failed to type cast to modelPriority")
 		}
 		modelPath := mp.model
-		currentlyScheduled = append(currentlyScheduled, modelPath)
 		running := p.engine.IsModelRunning(modelPath)
 		size, err := p.vramRequired(modelPath)
 		if err != nil {
@@ -127,14 +127,22 @@ func (p *PriorityBasedScheduler) runModelsOnPriority(opts requests.EngineOpts) e
 						return err
 					}
 				}
+				if errors.Is(err, ErrNoGPUsSchedulabe) {
+					continue
+				}
 				return err
 			}
 			if err = p.engine.StartModel(opts); err != nil {
 				slog.Error("failed to start LLM model", "modelPath", modelPath, "error", err)
 				return err
 			}
+			p.modelToGPU[modelPath] = instance
 		}
+		currentlyScheduled[modelPath] = struct{}{}
+		instance := p.modelToGPU[modelPath]
+		p.gpuMetadata[instance].unschedulable -= uint64(size)
 	}
+
 	return nil
 }
 
@@ -225,8 +233,8 @@ func (p *PriorityBasedScheduler) chooseBestGPU(requiredMemory int64) (gpu.Instan
 // Parameters:
 //   - instance: It is the GPU instance where the remove models action takes place
 //   - requiredMemory: Amount of memory to clear up from the GPU
-//   - toNotRemove: List of models to not remove
-func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMemory int64, toNotRemove []string) error {
+//   - toNotRemove: Hashset of models to not remove
+func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMemory int64, toNotRemove map[string]struct{}) error {
 	var priorities modelPriorityQueue
 
 	gpuModels := p.gpuMetadata[instance].models
@@ -249,20 +257,31 @@ func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMem
 		if !ok {
 			return fmt.Errorf("failed to type cast to modelPriority")
 		}
+		if _, ok := toNotRemove[mp.model]; ok {
+			continue
+		}
 		if err = p.engine.StopModel(helpers.GetFileName(mp.model)); err != nil {
 			return err
 		}
+
+		// remove the stopped model from gpuMetadata
+		for i, model := range gpuModels {
+			if model == mp.model {
+				gpuModels = append(gpuModels[:i], gpuModels[i+1:]...)
+				break
+			}
+		}
+		p.gpuMetadata[instance].models = gpuModels
 	}
 
 	return nil
 }
 
-func (p *PriorityBasedScheduler) doesModelEntryExist(modelPath string) bool {
-	_, ok := p.jobQueue[modelPath]
-	return ok
+func (p *PriorityBasedScheduler) runJobs() error {
+	models := p.engine.GetAllModels()
 }
 
-func (p *PriorityBasedScheduler) doesPriorityEntryExist(modelPath string, priority requests.PriorityClass) bool {
-	_, ok := p.jobQueue[modelPath][priority]
+func (p *PriorityBasedScheduler) doesModelEntryExist(modelPath string) bool {
+	_, ok := p.jobQueue[modelPath]
 	return ok
 }

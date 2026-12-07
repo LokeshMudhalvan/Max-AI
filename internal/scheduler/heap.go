@@ -1,5 +1,7 @@
 package scheduler
 
+import "github.com/lokeshMudhalvan/Max-AI/internal/workload"
+
 type modelPriority struct {
 	model string
 	score int
@@ -35,6 +37,34 @@ func (m *modelPriorityQueue) Pop() any {
 	length := len(n)
 	mp := n[length-1]
 	n[length-1] = modelPriority{}
-	*m = n[:length-1]
+	n = n[:length-1]
 	return mp
+}
+
+type jobPriorityQueue []*workload.InferenceJob
+
+func (jq jobPriorityQueue) Len() int {
+	return len(jq)
+}
+
+// Max heap implementation
+func (jq jobPriorityQueue) Less(i int, j int) bool {
+	return int(jq[i].Priority) > int(jq[j].Priority)
+}
+
+func (jq jobPriorityQueue) Swap(i int, j int) {
+	jq[i], jq[j] = jq[j], jq[i]
+}
+
+func (jq *jobPriorityQueue) Push(x any) {
+	*jq = append(*jq, x.(*workload.InferenceJob))
+}
+
+func (jq *jobPriorityQueue) Pop() any {
+	n := *jq
+	length := len(n)
+	job := n[length-1]
+	n[length-1] = nil
+	n = n[:length-1]
+	return job
 }

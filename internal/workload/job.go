@@ -18,7 +18,7 @@ const (
 type InferenceJob struct {
 	state    State
 	id       string
-	priority requests.PriorityClass
+	Priority requests.PriorityClass
 	request  requests.InferenceRequest
 }
 
