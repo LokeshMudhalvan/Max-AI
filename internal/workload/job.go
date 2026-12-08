@@ -1,6 +1,8 @@
 package workload
 
 import (
+	"context"
+
 	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
 )
 
@@ -18,15 +20,19 @@ const (
 type InferenceJob struct {
 	state    State
 	id       string
+	ctx      context.Context
+	cancel   context.CancelFunc
 	Priority requests.PriorityClass
 	request  requests.InferenceRequest
 }
 
 // TODO: Add priority to the constructor
-func NewInferenceJob(request requests.InferenceRequest) *InferenceJob {
+func NewInferenceJob(request requests.InferenceRequest, ctx context.Context, cancel context.CancelFunc) *InferenceJob {
 	return &InferenceJob{
 		state:   PENDING,
 		request: request,
+		ctx:     ctx,
+		cancel:  cancel,
 	}
 }
 
@@ -43,9 +49,9 @@ func (i *InferenceJob) GetRequest() requests.InferenceRequest {
 }
 
 func (i *InferenceJob) GetPriority() requests.PriorityClass {
-	return i.priority
+	return i.Priority
 }
 
 func (i *InferenceJob) SetPriority(priority requests.PriorityClass) {
-	i.priority = priority
+	i.Priority = priority
 }
