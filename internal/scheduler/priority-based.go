@@ -2,12 +2,12 @@ package scheduler
 
 import (
 	"container/heap"
-	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"os"
+	"sync"
 
 	"github.com/lokeshMudhalvan/Max-AI/internal/gpu"
 	"github.com/lokeshMudhalvan/Max-AI/internal/helpers"
@@ -39,7 +39,7 @@ type PriorityBasedScheduler struct {
 	controller gpu.GPUController
 	client     inference.Client
 	// map of modelPath to their own priority queues
-	//TODO: Merge job jobQueue of each model into a single job jobQueue in a method
+	// TODO: Merge job jobQueue of each model into a single job jobQueue in a method
 	jobQueue map[string]*jobPriorityQueue
 	// array of currently running jobs
 	running []*workload.InferenceJob
@@ -53,14 +53,37 @@ type PriorityBasedScheduler struct {
 	concurrency int
 	// array of running models serving requests
 	models []string
+	// channel to report when jobs are done
+	doneJobs chan *workload.InferenceJob
+	// channel to stop running new jobs when new priorites are calculated
+	stopRunningNewJobs chan struct{}
+	// TODO: Use the sync.Once to run x (concurreny) number of jobs the first time runJobs() is called
+	once sync.Once
 }
 
-func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.GPUController, client inference.Client) *PriorityBasedScheduler {
-	return &PriorityBasedScheduler{
-		engine:     engine,
-		controller: controller,
-		client:     client,
+type PrioritySchedularOpts func(*PriorityBasedScheduler)
+
+func WithMaxConcurreny(concurreny int) PrioritySchedularOpts {
+	return func(p *PriorityBasedScheduler) {
+		p.concurrency = concurreny
 	}
+}
+
+func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.GPUController, client inference.Client, opts ...PrioritySchedularOpts) *PriorityBasedScheduler {
+	p := &PriorityBasedScheduler{
+		engine:             engine,
+		controller:         controller,
+		client:             client,
+		stopRunningNewJobs: make(chan struct{}),
+	}
+	// Default concurrency value
+	p.concurrency = 5
+	for _, opt := range opts {
+		opt(p)
+	}
+	p.doneJobs = make(chan *workload.InferenceJob, p.concurrency)
+
+	return p
 }
 
 // TODO: 1.Keep track of currently running jobs
@@ -282,15 +305,15 @@ func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMem
 }
 
 // TODO: run this method as a go routine
-func (p *PriorityBasedScheduler) runJobs() error {
+func (p *PriorityBasedScheduler) runJobs() {
 	models := p.engine.GetAllModels()
 	for {
 		select {
-		case <- // a done channel indicating a job has been completed
-		case <- // a channel to receive notification that a new job has been scheduled and jobs to run might change, so exit.
-
-		}		
-	}	
+		case <-p.doneJobs:
+		case <-p.stopRunningNewJobs:
+			return
+		}
+	}
 }
 
 func (p *PriorityBasedScheduler) doesModelEntryExist(modelPath string) bool {
