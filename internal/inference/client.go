@@ -1,6 +1,7 @@
 package inference
 
 import (
+	"context"
 	"errors"
 
 	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
@@ -10,7 +11,7 @@ var ErrInvalidClient = errors.New("invalid inference client")
 
 type Client interface {
 	// method to serve the request
-	Serve(requests.ClientOpts, string) (string, error)
+	Serve(context.Context, requests.ClientOpts, string) (string, error)
 }
 
 type ClientCreator interface {

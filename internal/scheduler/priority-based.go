@@ -38,11 +38,10 @@ type PriorityBasedScheduler struct {
 	engine     inference.InferenceEngine
 	controller gpu.GPUController
 	client     inference.Client
-	// map of modelPath to their own priority queues
-	// TODO: Merge job jobQueue of each model into a single job jobQueue in a method
-	jobQueue map[string]*jobPriorityQueue
-	// array of currently running jobs
-	running []*workload.InferenceJob
+	// map of modelPath to their jobs
+	pendingJobs map[string][]*workload.InferenceJob
+	// Hashset of currently running jobs
+	running map[*workload.InferenceJob]struct{}
 	// map of GPU instances to their GPU information
 	gpuMetadata map[gpu.Instance]*GPUInfo
 	// map of model to GPU instance for easier lookup
@@ -51,14 +50,11 @@ type PriorityBasedScheduler struct {
 	modelScore map[string]int
 	// max number of requests to be handled concurrently
 	concurrency int
-	// array of running models serving requests
-	models []string
 	// channel to report when jobs are done
 	doneJobs chan *workload.InferenceJob
 	// channel to stop running new jobs when new priorites are calculated
 	stopRunningNewJobs chan struct{}
-	// TODO: Use the sync.Once to run x (concurreny) number of jobs the first time runJobs() is called
-	once sync.Once
+	once               sync.Once
 }
 
 type PrioritySchedularOpts func(*PriorityBasedScheduler)
@@ -86,23 +82,27 @@ func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.
 	return p
 }
 
-// TODO: 1.Keep track of currently running jobs
-// 2. Figure out how to ensure a job is completed
-// 3. Implement killing of a process (such as a model server)
-// 4. Dynamic priority class update based on how long a request/job has been waiting
-// 5. Checkpointing the kv cache or other methods to resume inference even after shutting down the server must be explored as well
+// TODO: 1. Implement killing of a process (such as a model server)
+// 2. Dynamic priority class update based on how long a request/job has been waiting
+// 3. Checkpointing the kv cache or other methods to resume inference even after shutting down the server must be explored as well
 func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
+	// skips sending the stopRunningNewJobs signal the first time a job is scheduled as the runJobs method would not be running
+	skipSignal := true
+	p.once.Do(func() { skipSignal = false })
 	engineOpts := job.GetRequest().EngineOpts
 	modelPath := engineOpts.GetModelPath()
 	priority := job.GetPriority()
 
-	if !p.doesModelEntryExist(modelPath) {
-		jq := make(jobPriorityQueue, 0)
-		heap.Init(&jq)
-		p.jobQueue[modelPath] = &jq
+	if !skipSignal {
+		p.stopRunningNewJobs <- struct{}{}
 	}
 
-	p.jobQueue[modelPath].Push(job)
+	if !p.doesModelEntryExist(modelPath) {
+		pending := make([]*workload.InferenceJob, 0)
+		p.pendingJobs[modelPath] = pending
+	}
+
+	p.pendingJobs[modelPath] = append(p.pendingJobs[modelPath], job)
 
 	p.computeModelScores(priority, modelPath)
 
@@ -110,11 +110,8 @@ func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 		return err
 	}
 
-	res, err := p.client.Serve(job.GetRequest().ClientOpts, engineOpts.GetModelPath())
-	if err != nil {
-		return err
-	}
-	fmt.Println(res)
+	go p.runJobs()
+
 	return nil
 }
 
@@ -304,19 +301,47 @@ func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMem
 	return nil
 }
 
-// TODO: run this method as a go routine
 func (p *PriorityBasedScheduler) runJobs() {
 	models := p.engine.GetAllModels()
+	pq := make(jobPriorityQueue, 0)
+	for _, model := range models {
+		for _, job := range p.pendingJobs[model] {
+			pq = append(pq, job)
+		}
+	}
+	heap.Init(&pq)
+
 	for {
 		select {
 		case <-p.doneJobs:
+			if pq.Len() > 0 {
+				job := pq.Pop().(*workload.InferenceJob)
+				go p.runJob(job)
+			}
 		case <-p.stopRunningNewJobs:
 			return
 		}
 	}
 }
 
+func (p *PriorityBasedScheduler) runJob(job *workload.InferenceJob) {
+	job.SetState(workload.RUNNING)
+	p.running[job] = struct{}{}
+	res, err := p.client.Serve(job.Ctx, job.GetRequest().ClientOpts, job.GetRequest().EngineOpts.GetModelPath())
+	defer func() {
+		delete(p.running, job)
+		p.doneJobs <- job
+	}()
+	if err != nil {
+		job.SetState(workload.FAILED)
+		slog.Error("job failed to run", "error", err)
+		return
+	}
+	fmt.Println(res)
+	job.SetState(workload.COMPLETED)
+}
+
 func (p *PriorityBasedScheduler) doesModelEntryExist(modelPath string) bool {
-	_, ok := p.jobQueue[modelPath]
+	_, ok := p.pendingJobs[modelPath]
 	return ok
 }

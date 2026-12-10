@@ -90,19 +90,19 @@ func newOpenAIClient() *OpenAIClient {
 	return openAIClient
 }
 
-func (o *OpenAIClient) Serve(opts requests.ClientOpts, model string) (string, error) {
+func (o *OpenAIClient) Serve(ctx context.Context, opts requests.ClientOpts, model string) (string, error) {
 	clientOpts := opts.(*OpenAIClientOpts)
 	if err := clientOpts.ValidateClientOpts(); err != nil {
 		return "", err
 	}
 	params := clientOpts.GenerateParams()
 	options := clientOpts.GenerateOpts()
-	modelCtx, modelCancel := context.WithTimeout(context.TODO(), clientOpts.ModelReadyTimeout)
+	modelCtx, modelCancel := context.WithTimeout(ctx, clientOpts.ModelReadyTimeout)
 	defer modelCancel()
 	if err := o.waitForModel(modelCtx, options, model); err != nil {
 		return "", err
 	}
-	chatCtx, chatCancel := context.WithTimeout(context.TODO(), clientOpts.ResponeTimeout)
+	chatCtx, chatCancel := context.WithTimeout(ctx, clientOpts.ResponeTimeout)
 	defer chatCancel()
 	resp, err := o.client.Chat.Completions.New(chatCtx, params, options...)
 	if err != nil {

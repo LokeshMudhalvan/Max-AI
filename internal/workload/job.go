@@ -20,8 +20,8 @@ const (
 type InferenceJob struct {
 	state    State
 	id       string
-	ctx      context.Context
-	cancel   context.CancelFunc
+	Ctx      context.Context
+	Cancel   context.CancelFunc
 	Priority requests.PriorityClass
 	request  requests.InferenceRequest
 }
@@ -31,8 +31,8 @@ func NewInferenceJob(request requests.InferenceRequest, ctx context.Context, can
 	return &InferenceJob{
 		state:   PENDING,
 		request: request,
-		ctx:     ctx,
-		cancel:  cancel,
+		Ctx:     ctx,
+		Cancel:  cancel,
 	}
 }
 
