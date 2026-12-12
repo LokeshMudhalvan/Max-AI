@@ -9,6 +9,7 @@ import (
 
 	"github.com/lokeshMudhalvan/Max-AI/internal/inference"
 	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
+	"github.com/lokeshMudhalvan/Max-AI/internal/workload"
 	"github.com/openai/openai-go"
 	"github.com/openai/openai-go/option"
 )
@@ -110,6 +111,11 @@ func (o *OpenAIClient) Serve(ctx context.Context, opts requests.ClientOpts, mode
 	}
 
 	return resp.Choices[0].Message.Content, nil
+}
+
+func (o *OpenAIClient) Stop(job *workload.InferenceJob) error {
+	job.Cancel()
+	return nil
 }
 
 func (o *OpenAIClient) waitForModel(ctx context.Context, opts []option.RequestOption, model string) error {

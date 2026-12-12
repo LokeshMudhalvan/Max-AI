@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
+	"github.com/lokeshMudhalvan/Max-AI/internal/workload"
 )
 
 var ErrInvalidClient = errors.New("invalid inference client")
@@ -12,6 +13,8 @@ var ErrInvalidClient = errors.New("invalid inference client")
 type Client interface {
 	// method to serve the request
 	Serve(context.Context, requests.ClientOpts, string) (string, error)
+	// method to stop the request
+	Stop(*workload.InferenceJob) error
 }
 
 type ClientCreator interface {

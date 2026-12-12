@@ -2,6 +2,7 @@ package workload
 
 import (
 	"context"
+	"time"
 
 	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
 )
@@ -18,12 +19,15 @@ const (
 
 // Represents a single inferenceJob
 type InferenceJob struct {
-	state    State
-	id       string
-	Ctx      context.Context
-	Cancel   context.CancelFunc
-	Priority requests.PriorityClass
-	request  requests.InferenceRequest
+	state     State
+	id        string
+	runTime   time.Duration
+	waitTime  time.Duration
+	totalTime time.Duration
+	Ctx       context.Context
+	Cancel    context.CancelFunc
+	Priority  requests.PriorityClass
+	request   requests.InferenceRequest
 }
 
 // TODO: Add priority to the constructor

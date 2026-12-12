@@ -38,10 +38,10 @@ type PriorityBasedScheduler struct {
 	engine     inference.InferenceEngine
 	controller gpu.GPUController
 	client     inference.Client
-	// map of modelPath to their jobs
-	pendingJobs map[string][]*workload.InferenceJob
-	// Hashset of currently running jobs
-	running map[*workload.InferenceJob]struct{}
+	// map of modelPath to a Hashset of their pending jobs
+	pendingJobs map[string]map[*workload.InferenceJob]struct{}
+	//  map of modelPath to a Hashset of their running jobs
+	runningJobs map[string]map[*workload.InferenceJob]struct{}
 	// map of GPU instances to their GPU information
 	gpuMetadata map[gpu.Instance]*GPUInfo
 	// map of model to GPU instance for easier lookup
@@ -82,9 +82,8 @@ func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.
 	return p
 }
 
-// TODO: 1. Implement killing of a process (such as a model server)
-// 2. Dynamic priority class update based on how long a request/job has been waiting
-// 3. Checkpointing the kv cache or other methods to resume inference even after shutting down the server must be explored as well
+// TODO: 1. Dynamic priority class update based on how long a request/job has been waiting
+// 2. Checkpointing the kv cache or other methods to resume inference even after shutting down the server must be explored as well
 func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 	// skips sending the stopRunningNewJobs signal the first time a job is scheduled as the runJobs method would not be running
 	skipSignal := true
@@ -97,12 +96,11 @@ func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 		p.stopRunningNewJobs <- struct{}{}
 	}
 
-	if !p.doesModelEntryExist(modelPath) {
-		pending := make([]*workload.InferenceJob, 0)
-		p.pendingJobs[modelPath] = pending
+	if !p.doesPendingJobsModelEntryExist(modelPath) {
+		p.pendingJobs[modelPath] = make(map[*workload.InferenceJob]struct{})
 	}
 
-	p.pendingJobs[modelPath] = append(p.pendingJobs[modelPath], job)
+	p.pendingJobs[modelPath][job] = struct{}{}
 
 	p.computeModelScores(priority, modelPath)
 
@@ -284,6 +282,7 @@ func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMem
 		if _, ok := toNotRemove[mp.model]; ok {
 			continue
 		}
+		p.stopModelsRunningJobs(mp.model)
 		if err = p.engine.StopModel(helpers.GetFileName(mp.model)); err != nil {
 			return err
 		}
@@ -305,7 +304,7 @@ func (p *PriorityBasedScheduler) runJobs() {
 	models := p.engine.GetAllModels()
 	pq := make(jobPriorityQueue, 0)
 	for _, model := range models {
-		for _, job := range p.pendingJobs[model] {
+		for job := range p.pendingJobs[model] {
 			pq = append(pq, job)
 		}
 	}
@@ -325,11 +324,16 @@ func (p *PriorityBasedScheduler) runJobs() {
 }
 
 func (p *PriorityBasedScheduler) runJob(job *workload.InferenceJob) {
+	modelPath := job.GetRequest().EngineOpts.GetModelPath()
+	delete(p.pendingJobs[modelPath], job)
 	job.SetState(workload.RUNNING)
-	p.running[job] = struct{}{}
-	res, err := p.client.Serve(job.Ctx, job.GetRequest().ClientOpts, job.GetRequest().EngineOpts.GetModelPath())
+	if !p.doesRunningJobsModelEntryExist(modelPath) {
+		p.runningJobs[modelPath] = make(map[*workload.InferenceJob]struct{})
+	}
+	p.runningJobs[modelPath][job] = struct{}{}
+	res, err := p.client.Serve(job.Ctx, job.GetRequest().ClientOpts, modelPath)
 	defer func() {
-		delete(p.running, job)
+		delete(p.runningJobs[modelPath], job)
 		p.doneJobs <- job
 	}()
 	if err != nil {
@@ -341,7 +345,24 @@ func (p *PriorityBasedScheduler) runJob(job *workload.InferenceJob) {
 	job.SetState(workload.COMPLETED)
 }
 
-func (p *PriorityBasedScheduler) doesModelEntryExist(modelPath string) bool {
+func (p *PriorityBasedScheduler) stopModelsRunningJobs(modelPath string) {
+	for job := range p.runningJobs[modelPath] {
+		if err := p.client.Stop(job); err != nil {
+			slog.Error("failed to stop job", "error", err)
+			return
+		}
+		delete(p.runningJobs[modelPath], job)
+		job.SetState(workload.PENDING)
+		p.pendingJobs[modelPath][job] = struct{}{}
+	}
+}
+
+func (p *PriorityBasedScheduler) doesPendingJobsModelEntryExist(modelPath string) bool {
 	_, ok := p.pendingJobs[modelPath]
+	return ok
+}
+
+func (p *PriorityBasedScheduler) doesRunningJobsModelEntryExist(modelPath string) bool {
+	_, ok := p.runningJobs[modelPath]
 	return ok
 }
