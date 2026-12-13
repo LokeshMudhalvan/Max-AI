@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/lokeshMudhalvan/Max-AI/internal/gpu"
 	"github.com/lokeshMudhalvan/Max-AI/internal/helpers"
@@ -54,7 +55,15 @@ type PriorityBasedScheduler struct {
 	doneJobs chan *workload.InferenceJob
 	// channel to stop running new jobs when new priorites are calculated
 	stopRunningNewJobs chan struct{}
-	once               sync.Once
+	// constant value multiplier for priority aging
+	priorityAging int
+	// constant value multiplier for priority decay
+	priorityDecay int
+	// max running time of a job before reducing priority of a job by a whole point
+	maxRunningTime time.Duration
+	// max waiting time of a job before reducing priority of a job by a whole point
+	maxWaitingTime time.Duration
+	once           sync.Once
 }
 
 type PrioritySchedularOpts func(*PriorityBasedScheduler)
@@ -65,15 +74,41 @@ func WithMaxConcurreny(concurreny int) PrioritySchedularOpts {
 	}
 }
 
+func WithPriorityAging(priorityAging int) PrioritySchedularOpts {
+	return func(p *PriorityBasedScheduler) {
+		p.priorityAging = priorityAging
+	}
+}
+
+func WithPriorityDecay(priorityDecay int) PrioritySchedularOpts {
+	return func(p *PriorityBasedScheduler) {
+		p.priorityDecay = priorityDecay
+	}
+}
+
+func WithMaxRunningTime(maxRunningTime time.Duration) PrioritySchedularOpts {
+	return func(p *PriorityBasedScheduler) {
+		p.maxRunningTime = maxRunningTime
+	}
+}
+
+func WithMaxWaitingTime(maxWaitingTime time.Duration) PrioritySchedularOpts {
+	return func(p *PriorityBasedScheduler) {
+		p.maxWaitingTime = maxWaitingTime
+	}
+}
+
 func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.GPUController, client inference.Client, opts ...PrioritySchedularOpts) *PriorityBasedScheduler {
 	p := &PriorityBasedScheduler{
 		engine:             engine,
 		controller:         controller,
 		client:             client,
 		stopRunningNewJobs: make(chan struct{}),
+		// Default Values
+		concurrency:   5,
+		priorityAging: 5,
+		priorityDecay: 5,
 	}
-	// Default concurrency value
-	p.concurrency = 5
 	for _, opt := range opts {
 		opt(p)
 	}
@@ -102,7 +137,7 @@ func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 
 	p.pendingJobs[modelPath][job] = struct{}{}
 
-	p.computeModelScores(priority, modelPath)
+	p.addModelScore(priority, modelPath)
 
 	if err := p.runModelsOnPriority(engineOpts); err != nil {
 		return err
@@ -169,7 +204,7 @@ func (p *PriorityBasedScheduler) runModelsOnPriority(opts requests.EngineOpts) e
 }
 
 // Score is calculated each time a new job is scheduled
-func (p *PriorityBasedScheduler) computeModelScores(priority requests.PriorityClass, modelPath string) {
+func (p *PriorityBasedScheduler) addModelScore(priority requests.PriorityClass, modelPath string) {
 	_, ok := p.modelScore[modelPath]
 	if !ok {
 		p.modelScore[modelPath] = 0
@@ -327,6 +362,7 @@ func (p *PriorityBasedScheduler) runJob(job *workload.InferenceJob) {
 	modelPath := job.GetRequest().EngineOpts.GetModelPath()
 	delete(p.pendingJobs[modelPath], job)
 	job.SetState(workload.RUNNING)
+	job.StartedAt = time.Now()
 	if !p.doesRunningJobsModelEntryExist(modelPath) {
 		p.runningJobs[modelPath] = make(map[*workload.InferenceJob]struct{})
 	}
@@ -334,6 +370,7 @@ func (p *PriorityBasedScheduler) runJob(job *workload.InferenceJob) {
 	res, err := p.client.Serve(job.Ctx, job.GetRequest().ClientOpts, modelPath)
 	defer func() {
 		delete(p.runningJobs[modelPath], job)
+		p.modelScore[modelPath] -= int(job.Priority)
 		p.doneJobs <- job
 	}()
 	if err != nil {
@@ -342,6 +379,7 @@ func (p *PriorityBasedScheduler) runJob(job *workload.InferenceJob) {
 		return
 	}
 	fmt.Println(res)
+	job.TotalTime = time.Since(job.CreatedAt)
 	job.SetState(workload.COMPLETED)
 }
 
@@ -351,10 +389,18 @@ func (p *PriorityBasedScheduler) stopModelsRunningJobs(modelPath string) {
 			slog.Error("failed to stop job", "error", err)
 			return
 		}
+		// TODO: renew context for the stopped job
 		delete(p.runningJobs[modelPath], job)
-		job.SetState(workload.PENDING)
+		job.QueuedAt = time.Now()
+		job.TotalRunTime += time.Since(job.StartedAt)
+		job.SetState(workload.STOPPED)
 		p.pendingJobs[modelPath][job] = struct{}{}
 	}
+}
+
+// TODO:  modelScore has to be increased or decreased based on dynamic priority update
+func (p *PriorityBasedScheduler) calculatePriority(job *workload.InferenceJob) {
+	newPriority := job.BasePriority
 }
 
 func (p *PriorityBasedScheduler) doesPendingJobsModelEntryExist(modelPath string) bool {
