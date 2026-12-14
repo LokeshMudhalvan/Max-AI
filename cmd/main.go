@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -87,8 +88,8 @@ func main() {
 			BaseURL: "http://localhost:5003/v1",
 		},
 	}
-	inferenceJob := workload.NewInferenceJob(testRequest)
-	inferenceJob1 := workload.NewInferenceJob(testRequest1)
+	inferenceJob := workload.NewInferenceJob(testRequest, context.TODO(), requests.PriorityLow)
+	inferenceJob1 := workload.NewInferenceJob(testRequest1, context.TODO(), requests.PriorityCritical)
 	cppEngine, err := inference.GetInferenceEngine("llamacpp")
 	if err != nil {
 		logger.Error("failed to get cppEngine", "reason", err)

@@ -17,7 +17,11 @@ import (
 	"github.com/lokeshMudhalvan/Max-AI/internal/workload"
 )
 
+type priorityUpdateKind int
+
 const (
+	AGING priorityUpdateKind = iota
+	DECAY
 	CONTEXT_WINDOW int64 = 2 << 30 // 2GiB
 )
 
@@ -56,9 +60,9 @@ type PriorityBasedScheduler struct {
 	// channel to stop running new jobs when new priorites are calculated
 	stopRunningNewJobs chan struct{}
 	// constant value multiplier for priority aging
-	priorityAging int
+	priorityAging float64
 	// constant value multiplier for priority decay
-	priorityDecay int
+	priorityDecay float64
 	// max running time of a job before reducing priority of a job by a whole point
 	maxRunningTime time.Duration
 	// max waiting time of a job before reducing priority of a job by a whole point
@@ -74,13 +78,13 @@ func WithMaxConcurreny(concurreny int) PrioritySchedularOpts {
 	}
 }
 
-func WithPriorityAging(priorityAging int) PrioritySchedularOpts {
+func WithPriorityAging(priorityAging float64) PrioritySchedularOpts {
 	return func(p *PriorityBasedScheduler) {
 		p.priorityAging = priorityAging
 	}
 }
 
-func WithPriorityDecay(priorityDecay int) PrioritySchedularOpts {
+func WithPriorityDecay(priorityDecay float64) PrioritySchedularOpts {
 	return func(p *PriorityBasedScheduler) {
 		p.priorityDecay = priorityDecay
 	}
@@ -104,6 +108,11 @@ func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.
 		controller:         controller,
 		client:             client,
 		stopRunningNewJobs: make(chan struct{}),
+		pendingJobs:        make(map[string]map[*workload.InferenceJob]struct{}),
+		runningJobs:        make(map[string]map[*workload.InferenceJob]struct{}),
+		gpuMetadata:        make(map[gpu.Instance]*GPUInfo),
+		modelToGPU:         make(map[string]gpu.Instance),
+		modelScore:         make(map[string]int),
 		// Default Values
 		concurrency:   5,
 		priorityAging: 5,
@@ -117,7 +126,7 @@ func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.
 	return p
 }
 
-// TODO: 1. Dynamic priority class update based on how long a request/job has been waiting
+// TODO:  1. Populate gpuMetadata map, remove/add models based performed activities
 // 2. Checkpointing the kv cache or other methods to resume inference even after shutting down the server must be explored as well
 func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 	// skips sending the stopRunningNewJobs signal the first time a job is scheduled as the runJobs method would not be running
@@ -126,6 +135,11 @@ func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 	engineOpts := job.GetRequest().EngineOpts
 	modelPath := engineOpts.GetModelPath()
 	priority := job.GetPriority()
+
+	clear(p.gpuMetadata)
+	if err := p.populateGPUMetadata(); err != nil {
+		return err
+	}
 
 	if !skipSignal {
 		p.stopRunningNewJobs <- struct{}{}
@@ -138,6 +152,12 @@ func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 	p.pendingJobs[modelPath][job] = struct{}{}
 
 	p.addModelScore(priority, modelPath)
+
+	for _, jobSet := range p.pendingJobs {
+		for j := range jobSet {
+			p.updatePriority(j)
+		}
+	}
 
 	if err := p.runModelsOnPriority(engineOpts); err != nil {
 		return err
@@ -193,11 +213,12 @@ func (p *PriorityBasedScheduler) runModelsOnPriority(opts requests.EngineOpts) e
 				slog.Error("failed to start LLM model", "modelPath", modelPath, "error", err)
 				return err
 			}
+			p.gpuMetadata[instance].models = append(p.gpuMetadata[instance].models, modelPath)
 			p.modelToGPU[modelPath] = instance
 		}
 		currentlyScheduled[modelPath] = struct{}{}
 		instance := p.modelToGPU[modelPath]
-		p.gpuMetadata[instance].unschedulable -= uint64(size)
+		p.gpuMetadata[instance].unschedulable += uint64(size)
 	}
 
 	return nil
@@ -227,11 +248,6 @@ func (p *PriorityBasedScheduler) vramRequired(modelPath string) (int64, error) {
 // or chooses the GPU with the least used memory to replace the existing model weigths.
 // Returns the GPU instance to schedule on, if existing models have to removed, and error
 func (p *PriorityBasedScheduler) chooseBestGPU(requiredMemory int64) (gpu.Instance, error) {
-	instances, err := p.controller.GetInstances()
-	if err != nil {
-		slog.Error("no GPU instances found for the given controller.", "error", err)
-		return nil, err
-	}
 	// Chooses the gpu with the least amount of memory that can run the model
 	var leastFree uint64
 	// Chooses the gpu with the least amount of used memory to remove existing model weights
@@ -242,7 +258,7 @@ func (p *PriorityBasedScheduler) chooseBestGPU(requiredMemory int64) (gpu.Instan
 	usedMemMap := make(map[uint64]gpu.Instance)
 	leastFree = math.MaxUint64
 	leastUsed = math.MaxUint64
-	for _, instance := range instances {
+	for instance := range p.gpuMetadata {
 		freeMemory, err := instance.FreeMemory()
 		if err != nil {
 			slog.Warn("could not list free memory for GPU", "uuid", instance.GetUUID(), "error", err)
@@ -321,7 +337,7 @@ func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMem
 		if err = p.engine.StopModel(helpers.GetFileName(mp.model)); err != nil {
 			return err
 		}
-
+		delete(p.modelToGPU, mp.model)
 		// remove the stopped model from gpuMetadata
 		for i, model := range gpuModels {
 			if model == mp.model {
@@ -362,6 +378,8 @@ func (p *PriorityBasedScheduler) runJob(job *workload.InferenceJob) {
 	modelPath := job.GetRequest().EngineOpts.GetModelPath()
 	delete(p.pendingJobs[modelPath], job)
 	job.SetState(workload.RUNNING)
+	job.TotalWaitTime += time.Since(job.QueuedAt)
+	job.ClassWaitTime += time.Since(job.QueuedAt)
 	job.StartedAt = time.Now()
 	if !p.doesRunningJobsModelEntryExist(modelPath) {
 		p.runningJobs[modelPath] = make(map[*workload.InferenceJob]struct{})
@@ -379,8 +397,11 @@ func (p *PriorityBasedScheduler) runJob(job *workload.InferenceJob) {
 		return
 	}
 	fmt.Println(res)
+	job.TotalRunTime += time.Since(job.StartedAt)
+	job.ClassRunTime += time.Since(job.StartedAt)
 	job.TotalTime = time.Since(job.CreatedAt)
 	job.SetState(workload.COMPLETED)
+	job.Cancel()
 }
 
 func (p *PriorityBasedScheduler) stopModelsRunningJobs(modelPath string) {
@@ -389,18 +410,48 @@ func (p *PriorityBasedScheduler) stopModelsRunningJobs(modelPath string) {
 			slog.Error("failed to stop job", "error", err)
 			return
 		}
-		// TODO: renew context for the stopped job
 		delete(p.runningJobs[modelPath], job)
+		job.RenewContext()
 		job.QueuedAt = time.Now()
 		job.TotalRunTime += time.Since(job.StartedAt)
+		job.ClassRunTime += time.Since(job.StartedAt)
 		job.SetState(workload.STOPPED)
 		p.pendingJobs[modelPath][job] = struct{}{}
 	}
 }
 
-// TODO:  modelScore has to be increased or decreased based on dynamic priority update
-func (p *PriorityBasedScheduler) calculatePriority(job *workload.InferenceJob) {
-	newPriority := job.BasePriority
+func (p *PriorityBasedScheduler) updatePriority(job *workload.InferenceJob) {
+	// add time.Since to job.ClassWaitTime as ClassWaitTime is only updated each time the job runs
+	// time.Since(job.QueuedAt) covers the delta which is not convered since the last run
+	priorityAging := p.normalizedPriorityFactor(job.ClassWaitTime+time.Since(job.QueuedAt), AGING)
+	priorityDecay := p.normalizedPriorityFactor(job.ClassRunTime, DECAY)
+
+	newPriority := int(math.Round(float64(job.BasePriority) + priorityAging - priorityDecay))
+	p.modelScore[job.GetRequest().EngineOpts.GetModelPath()] += newPriority - int(job.Priority)
+	job.Priority = requests.PriorityClass(min(max(0, newPriority), int(requests.PriorityCount)-1))
+}
+
+// normalizedPriorityFactor returns a values in the range [0, 1] for dynamic priority updates
+func (p *PriorityBasedScheduler) normalizedPriorityFactor(duration time.Duration, kind priorityUpdateKind) float64 {
+	if kind == AGING {
+		return min(1, p.priorityAging*(float64(duration)/float64(p.maxWaitingTime)))
+	}
+	return min(1, p.priorityDecay*(float64(duration)/float64(p.maxRunningTime)))
+}
+
+func (p *PriorityBasedScheduler) populateGPUMetadata() error {
+	instances, err := p.controller.GetInstances()
+	if err != nil {
+		return err
+	}
+
+	for _, instance := range instances {
+		p.gpuMetadata[instance] = &GPUInfo{
+			models: make([]string, 0),
+		}
+	}
+
+	return nil
 }
 
 func (p *PriorityBasedScheduler) doesPendingJobsModelEntryExist(modelPath string) bool {

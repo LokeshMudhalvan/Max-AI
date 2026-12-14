@@ -31,6 +31,7 @@ type InferenceJob struct {
 	QueuedAt      time.Time
 	StartedAt     time.Time
 	CreatedAt     time.Time
+	InitialCtx    context.Context
 	Ctx           context.Context
 	Cancel        context.CancelFunc
 	// BasePriority is the priority initially entered by user
@@ -40,15 +41,18 @@ type InferenceJob struct {
 	request  requests.InferenceRequest
 }
 
-// TODO: Add priority to the constructor
-func NewInferenceJob(request requests.InferenceRequest, ctx context.Context, cancel context.CancelFunc) *InferenceJob {
+func NewInferenceJob(request requests.InferenceRequest, ctx context.Context, priority requests.PriorityClass) *InferenceJob {
+	childCtx, cancel := context.WithCancel(ctx)
 	return &InferenceJob{
-		state:     PENDING,
-		request:   request,
-		Ctx:       ctx,
-		Cancel:    cancel,
-		CreatedAt: time.Now(),
-		QueuedAt:  time.Now(),
+		state:        PENDING,
+		request:      request,
+		InitialCtx:   ctx,
+		Ctx:          childCtx,
+		BasePriority: priority,
+		Priority:     priority,
+		Cancel:       cancel,
+		CreatedAt:    time.Now(),
+		QueuedAt:     time.Now(),
 	}
 }
 
@@ -70,4 +74,10 @@ func (i *InferenceJob) GetPriority() requests.PriorityClass {
 
 func (i *InferenceJob) SetPriority(priority requests.PriorityClass) {
 	i.Priority = priority
+}
+
+func (i *InferenceJob) RenewContext() {
+	ctx, cancel := context.WithCancel(i.InitialCtx)
+	i.Ctx = ctx
+	i.Cancel = cancel
 }
