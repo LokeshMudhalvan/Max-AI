@@ -37,7 +37,7 @@ func (m *modelPriorityQueue) Pop() any {
 	length := len(n)
 	mp := n[length-1]
 	n[length-1] = modelPriority{}
-	n = n[:length-1]
+	*m = n[:length-1]
 	return mp
 }
 

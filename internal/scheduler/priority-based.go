@@ -114,9 +114,11 @@ func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.
 		modelToGPU:         make(map[string]gpu.Instance),
 		modelScore:         make(map[string]int),
 		// Default Values
-		concurrency:   5,
-		priorityAging: 5,
-		priorityDecay: 5,
+		concurrency:    5,
+		priorityAging:  5,
+		priorityDecay:  5,
+		maxRunningTime: 5 * time.Minute,
+		maxWaitingTime: 2 * time.Minute,
 	}
 	for _, opt := range opts {
 		opt(p)
@@ -126,12 +128,11 @@ func NewPriorityBasedSchedular(engine inference.InferenceEngine, controller gpu.
 	return p
 }
 
-// TODO:  1. Populate gpuMetadata map, remove/add models based performed activities
-// 2. Checkpointing the kv cache or other methods to resume inference even after shutting down the server must be explored as well
+// TODO:  1. Checkpointing the kv cache or other methods to resume inference even after shutting down the server must be explored as well
 func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 	// skips sending the stopRunningNewJobs signal the first time a job is scheduled as the runJobs method would not be running
-	skipSignal := true
-	p.once.Do(func() { skipSignal = false })
+	skipSignal := false
+	p.once.Do(func() { skipSignal = true })
 	engineOpts := job.GetRequest().EngineOpts
 	modelPath := engineOpts.GetModelPath()
 	priority := job.GetPriority()
@@ -193,7 +194,7 @@ func (p *PriorityBasedScheduler) runModelsOnPriority(opts requests.EngineOpts) e
 		running := p.engine.IsModelRunning(modelPath)
 		size, err := p.vramRequired(modelPath)
 		if err != nil {
-			slog.Error("failed to compute required vram size to run the model", "error", err)
+			slog.Error("failed to compute required vram size to run the model", "modelPath", modelPath, "error", err)
 			return err
 		}
 		if !running {
