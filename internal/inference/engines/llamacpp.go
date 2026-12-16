@@ -57,22 +57,21 @@ func (l *LlamaCppEngine) Stop() {
 func (l *LlamaCppEngine) Status() {}
 
 func (l *LlamaCppEngine) IsModelRunning(modelPath string) bool {
-	file := helpers.GetFileName(modelPath)
-	_, ok := l.servers[file]
+	_, ok := l.servers[modelPath]
 	return ok
 }
 
 // TODO: Make the StopModel respect the context of the current jobs and not erase all the context
-func (l *LlamaCppEngine) StopModel(file string) error {
-	server, ok := l.servers[file]
+func (l *LlamaCppEngine) StopModel(modelPath string) error {
+	server, ok := l.servers[modelPath]
 	if !ok {
-		slog.Warn("model to stop does not exist, skipping.", "model", file)
+		slog.Warn("model to stop does not exist, skipping.", "model", modelPath)
 		return nil
 	}
 	if err := server.Process.Kill(); err != nil {
 		return err
 	}
-	delete(l.servers, file)
+	delete(l.servers, modelPath)
 	return nil
 }
 
@@ -87,8 +86,8 @@ func (l *LlamaCppEngine) StartModel(opts requests.EngineOpts) error {
 		return ErrInvalidLlamaCppOptions
 	}
 
-	file := helpers.GetFileName(options.Modelpath)
-	_, ok = l.servers[file]
+	modelPath := options.Modelpath
+	_, ok = l.servers[modelPath]
 	if ok {
 		return nil
 	}
@@ -103,8 +102,8 @@ func (l *LlamaCppEngine) StartModel(opts requests.EngineOpts) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	server := inference.NewModelServer(file, cmd.Process, options.Host, options.Port)
-	l.servers[file] = server
+	server := inference.NewModelServer(modelPath, cmd.Process, options.Host, options.Port)
+	l.servers[modelPath] = server
 
 	return nil
 }

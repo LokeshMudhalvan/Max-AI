@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/lokeshMudhalvan/Max-AI/internal/gpu"
-	"github.com/lokeshMudhalvan/Max-AI/internal/helpers"
 	"github.com/lokeshMudhalvan/Max-AI/internal/inference"
 	"github.com/lokeshMudhalvan/Max-AI/internal/requests"
 	"github.com/lokeshMudhalvan/Max-AI/internal/workload"
@@ -335,7 +334,7 @@ func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMem
 			continue
 		}
 		p.stopModelsRunningJobs(mp.model)
-		if err = p.engine.StopModel(helpers.GetFileName(mp.model)); err != nil {
+		if err = p.engine.StopModel(mp.model); err != nil {
 			return err
 		}
 		delete(p.modelToGPU, mp.model)
@@ -354,6 +353,7 @@ func (p *PriorityBasedScheduler) removeModels(instance gpu.Instance, requiredMem
 
 func (p *PriorityBasedScheduler) runJobs() {
 	models := p.engine.GetAllModels()
+	firstJobs := make(chan struct{}, p.concurrency)
 	pq := make(jobPriorityQueue, 0)
 	for _, model := range models {
 		for job := range p.pendingJobs[model] {
@@ -364,14 +364,22 @@ func (p *PriorityBasedScheduler) runJobs() {
 
 	for {
 		select {
-		case <-p.doneJobs:
-			if pq.Len() > 0 {
-				job := pq.Pop().(*workload.InferenceJob)
-				go p.runJob(job)
-			}
 		case <-p.stopRunningNewJobs:
 			return
+		default:
 		}
+		if pq.Len() > 0 {
+			job := pq.Pop().(*workload.InferenceJob)
+			select {
+			case firstJobs <- struct{}{}:
+				go p.runJob(job)
+			case <-p.doneJobs:
+				go p.runJob(job)
+			case <-p.stopRunningNewJobs:
+				return
+			}
+		}
+
 	}
 }
 

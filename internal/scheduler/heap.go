@@ -65,6 +65,6 @@ func (jq *jobPriorityQueue) Pop() any {
 	length := len(n)
 	job := n[length-1]
 	n[length-1] = nil
-	n = n[:length-1]
+	*jq = n[:length-1]
 	return job
 }

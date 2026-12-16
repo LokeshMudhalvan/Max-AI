@@ -7,7 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	// "time"
+	"time"
 
 	"github.com/lokeshMudhalvan/Max-AI/internal/bootstrap"
 	"github.com/lokeshMudhalvan/Max-AI/internal/gpu"
@@ -65,7 +65,7 @@ func main() {
 	}
 
 	modelPath := "/home/lokesh/llama.cpp/models/gemma-4-12b-it-Q5_K_S.gguf"
-	// modelPath1 := "/home/lokesh/llama.cpp/models/Qwen3.5-4B-BF16.gguf"
+	modelPath1 := "/home/lokesh/llama.cpp/models/Qwen3.5-4B-BF16.gguf"
 	testRequest := requests.InferenceRequest{
 		EngineOpts: &engines.LlamaCppOpts{
 			Modelpath: modelPath,
@@ -76,18 +76,18 @@ func main() {
 			BaseURL: "http://localhost:5003/v1",
 		},
 	}
-	// testRequest1 := requests.InferenceRequest{
-	// 	EngineOpts: &engines.LlamaCppOpts{
-	// 		Modelpath: modelPath1,
-	// 		Port:      5003,
-	// 	},
-	// 	ClientOpts: &clients.OpenAIClientOpts{
-	// 		Prompt:  "explain how to manage my gmail account",
-	// 		BaseURL: "http://localhost:5003/v1",
-	// 	},
-	// }
+	testRequest1 := requests.InferenceRequest{
+		EngineOpts: &engines.LlamaCppOpts{
+			Modelpath: modelPath1,
+			Port:      5003,
+		},
+		ClientOpts: &clients.OpenAIClientOpts{
+			Prompt:  "explain how to manage my gmail account",
+			BaseURL: "http://localhost:5003/v1",
+		},
+	}
 	inferenceJob := workload.NewInferenceJob(testRequest, context.TODO(), requests.PriorityLow)
-	// inferenceJob1 := workload.NewInferenceJob(testRequest1, context.TODO(), requests.PriorityCritical)
+	inferenceJob1 := workload.NewInferenceJob(testRequest1, context.TODO(), requests.PriorityCritical)
 	cppEngine, err := inference.GetInferenceEngine("llamacpp")
 	if err != nil {
 		logger.Error("failed to get cppEngine", "reason", err)
@@ -108,20 +108,16 @@ func main() {
 		}
 		fmt.Println("completed job 1")
 	}()
-	// <-time.After(5 * time.Second)
-	// go func() {
-	// 	if err := scheduler.New(inferenceJob1); err != nil {
-	// 		logger.Error("failed to schedule job 2", "reason", err)
-	// 		// cppEngine.Stop()
-	// 		// os.Exit(1)
-	// 	}
-	// 	fmt.Println("completed job 2")
-	// }()
+	<-time.After(5 * time.Second)
+	go func() {
+		if err := scheduler.New(inferenceJob1); err != nil {
+			logger.Error("failed to schedule job 2", "reason", err)
+			// cppEngine.Stop()
+			// os.Exit(1)
+		}
+		fmt.Println("completed job 2")
+	}()
 	fmt.Println("schedule completed")
-	// if err := cppEngine.Start(inferenceJob); err != nil {
-	// 	logger.Error("failed to start cppEngine", "reason", err)
-	// 	os.Exit(1)
-	// }
 
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
