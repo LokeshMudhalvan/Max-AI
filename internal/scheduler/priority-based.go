@@ -137,6 +137,7 @@ func (p *PriorityBasedScheduler) New(job *workload.InferenceJob) error {
 	priority := job.GetPriority()
 
 	clear(p.gpuMetadata)
+	// FIX: upon clearing previous gpu models gets lost. Possibly p.modelToGPU can be used to populate the models
 	if err := p.populateGPUMetadata(); err != nil {
 		return err
 	}
@@ -458,6 +459,10 @@ func (p *PriorityBasedScheduler) populateGPUMetadata() error {
 		p.gpuMetadata[instance] = &GPUInfo{
 			models: make([]string, 0),
 		}
+	}
+
+	for model, instance := range p.modelToGPU {
+		p.gpuMetadata[instance].models = append(p.gpuMetadata[instance].models, model)
 	}
 
 	return nil

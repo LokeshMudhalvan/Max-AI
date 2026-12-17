@@ -7,11 +7,14 @@ import (
 )
 
 type NvidiaGPUController struct {
-	nvml nvml.Interface
+	nvml      nvml.Interface
+	instances map[string]Instance
 }
 
-func NewNvidiaGPUController() (NvidiaGPUController, error) {
-	nc := NvidiaGPUController{}
+func NewNvidiaGPUController() (*NvidiaGPUController, error) {
+	nc := &NvidiaGPUController{
+		instances: make(map[string]Instance),
+	}
 	i := nvml.New()
 	if ret := i.Init(); ret != nvml.SUCCESS {
 		return nc, ret
@@ -20,7 +23,7 @@ func NewNvidiaGPUController() (NvidiaGPUController, error) {
 	return nc, nil
 }
 
-func (nc NvidiaGPUController) GetInstances() ([]Instance, error) {
+func (nc *NvidiaGPUController) GetInstances() ([]Instance, error) {
 	var instances []Instance
 	count, ret := nc.nvml.DeviceGetCount()
 	if ret != nvml.SUCCESS {
@@ -32,13 +35,21 @@ func (nc NvidiaGPUController) GetInstances() ([]Instance, error) {
 			slog.Warn("failed to get NVIDIA device handle by index.", "index", i, "reason", ret.String())
 			continue
 		}
-		instance := NewNvidiaGPUInstance(device)
+		uuid, ret := device.GetUUID()
+		if ret != nvml.SUCCESS {
+			return instances, ret
+		}
+		instance, ok := nc.instances[uuid]
+		if !ok {
+			instance = NewNvidiaGPUInstance(device)
+			nc.instances[uuid] = instance
+		}
 		instances = append(instances, instance)
 	}
 	return instances, nil
 }
 
-func (nc NvidiaGPUController) Close() error {
+func (nc *NvidiaGPUController) Close() error {
 	if ret := nc.nvml.Shutdown(); ret != nvml.SUCCESS {
 		return ret
 	}
